@@ -295,10 +295,31 @@ pub fn apply_scale(
         _ => return,
     }
 
-    // Multi-selections scale uniformly; single nodes may resize freely
-    // (images still never stretch; see the cover math below).
-    let force_uniform = uniform || drag.snapshots.len() > 1;
-    if force_uniform {
+    // Text stays proportional on every handle, including an edge: the axis
+    // the handle moves sets the factor and the other axis copies it. `max`
+    // would pin an edge drag at 1.0, so a side handle could grow but not
+    // shrink. Corners (both axes move) still take one factor.
+    let text_only = !drag.snapshots.is_empty()
+        && drag.snapshots.iter().all(|(entity, _)| {
+            q.get(*entity)
+                .ok()
+                .is_some_and(|(_, _, _, node)| node.kind.is_text())
+        });
+    let mut force_uniform = uniform || drag.snapshots.len() > 1;
+    if text_only {
+        if moves_x && !moves_y {
+            sy = sx;
+        } else if moves_y && !moves_x {
+            sx = sy;
+        } else {
+            let s = sx.max(sy);
+            sx = s;
+            sy = s;
+        }
+        force_uniform = true;
+    } else if force_uniform {
+        // Multi-selections scale uniformly; single images may resize freely
+        // (they still never stretch; see the cover math below).
         let s = sx.max(sy);
         sx = s;
         sy = s;

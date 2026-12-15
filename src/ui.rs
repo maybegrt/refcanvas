@@ -32,6 +32,7 @@ impl Plugin for UiPlugin {
             .init_resource::<crate::feedback::Notices>()
             .init_resource::<crate::canvas::link::LinkEditor>()
             .init_resource::<AlwaysOnTop>()
+            .init_resource::<AlignGrid>()
             .add_systems(Update, apply_always_on_top)
             .add_systems(
                 EguiPrimaryContextPass,
@@ -39,6 +40,8 @@ impl Plugin for UiPlugin {
                     apply_accent_style,
                     context_menu_input,
                     tab_bar,
+                    share_dialog,
+                    align_bar,
                     hud,
                     context_menu_ui,
                     drain_menu_pending,
@@ -937,6 +940,7 @@ fn drain_menu_pending(
                 text_edit.target = Some(entity);
                 text_edit.text = text.body.clone();
                 text_edit.focus_me = true;
+                text_edit.select_all = false;
                 text_edit.had_focus = false;
                 selection.nodes = vec![entity];
             }
@@ -1123,6 +1127,7 @@ fn tab_bar(
     mut always_on_top: ResMut<AlwaysOnTop>,
     mut dialogs: NonSendMut<crate::dialogs::Dialogs>,
     mut dialog_results: ResMut<crate::dialogs::DialogResults>,
+    mut share_dialog: ResMut<crate::project::share::ShareDialog>,
     // A folder picker reports only its path, so remember which menu entry
     // asked for it until the result arrives.
     mut folder_pick_is_new: Local<bool>,
@@ -1190,6 +1195,10 @@ fn tab_bar(
                                 .clicked()
                             {
                                 open_folder(&root);
+                                ui.close();
+                            }
+                            if ui.button("Share…").clicked() {
+                                open_share(&mut share_dialog, id);
                                 ui.close();
                             }
                         }
@@ -1264,6 +1273,12 @@ fn tab_bar(
                             open_existing = true;
                             ui.close();
                         }
+                        if let Some(id) = active {
+                            if ui.button("Share…").clicked() {
+                                open_share(&mut share_dialog, id);
+                                ui.close();
+                            }
+                        }
                     });
                     {
                         let c = resp.rect.center();
@@ -1317,6 +1332,254 @@ fn tab_bar(
     Ok(())
 }
 
+fn open_share(dialog: &mut crate::project::share::ShareDialog, tab_id: u64) {
+    dialog.open = true;
+    dialog.tab_id = Some(tab_id);
+    dialog.note = None;
+    dialog.existing = None;
+}
+
+fn share_dialog(
+    mut contexts: EguiContexts,
+    tabs: Res<Tabs>,
+    mut dialog: ResMut<crate::project::share::ShareDialog>,
+    share: Res<crate::project::share::ShareState>,
+    mut purpose: ResMut<crate::project::share::FolderPurpose>,
+    mut requests: ResMut<TabRequests>,
+    mut dialogs: NonSendMut<crate::dialogs::Dialogs>,
+    mut notices: ResMut<crate::feedback::Notices>,
+    real: Res<Time<Real>>,
+) -> Result {
+    if !dialog.open {
+        return Ok(());
+    }
+    let Some(tab_id) = dialog.tab_id else {
+        dialog.open = false;
+        return Ok(());
+    };
+    let Some(root) = tabs.root_of(tab_id) else {
+        dialog.open = false;
+        return Ok(());
+    };
+    let synced = crate::project::share::is_synced_path(&root);
+    let copying = share.is_copying();
+    let path = root.display().to_string();
+    let note = dialog.note.clone();
+    let existing = dialog.existing.clone();
+
+    let ctx = contexts.ctx_mut()?;
+    let mut open = true;
+    let mut copy_path = false;
+    let mut show_folder = false;
+    let mut pick_parent = false;
+    let mut open_existing = None;
+    egui::Window::new("Share this project")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .default_width(440.0)
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.set_min_width(420.0);
+            ui.label(
+                "Both of you keep using the app on your own machines. This folder syncs through Google Drive or OneDrive. The other person waits until the folder has finished copying, then uses Open project… on that same folder.",
+            );
+            ui.add_space(6.0);
+            ui.label("Edits sync as small journal lines. Only new images upload.");
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(&path).monospace().size(12.0));
+            if let Some(note) = &note {
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(note).color(egui::Color32::from_rgb(255, 180, 80)));
+            }
+            ui.add_space(8.0);
+            if copying {
+                ui.label("Copying…");
+            } else if synced {
+                ui.horizontal(|ui| {
+                    if ui.button("Copy path").clicked() {
+                        copy_path = true;
+                    }
+                    if ui.button("Show in folder").clicked() {
+                        show_folder = true;
+                    }
+                });
+            } else if ui
+                .button("Copy into a Drive or OneDrive folder…")
+                .clicked()
+            {
+                pick_parent = true;
+            }
+            if let Some(dest) = &existing {
+                if ui.button("Open that project").clicked() {
+                    open_existing = Some(dest.clone());
+                }
+            }
+        });
+
+    if copy_path {
+        crate::clipboard::copy_text(path);
+        notices.push("Copied the project path", real.elapsed_secs());
+    }
+    if show_folder {
+        open_folder(&root);
+    }
+    if pick_parent && dialogs.pick_folder("Choose a folder inside Google Drive or OneDrive") {
+        *purpose = crate::project::share::FolderPurpose::Share(tab_id);
+    }
+    if let Some(dest) = open_existing {
+        requests.queue.push(TabRequest::Open(dest));
+        open = false;
+    }
+    if !open {
+        dialog.open = false;
+    }
+    Ok(())
+}
+
+/// How many selected images go on each row of Align. Extras wrap underneath.
+#[derive(Resource)]
+struct AlignGrid {
+    per_row: u32,
+}
+
+impl Default for AlignGrid {
+    fn default() -> Self {
+        Self { per_row: 5 }
+    }
+}
+
+const ALIGN_GAP: f32 = 16.0;
+
+fn align_bar(
+    mut contexts: EguiContexts,
+    selection: Res<Selection>,
+    mut settings: ResMut<AlignGrid>,
+    mut undo: ResMut<UndoStack>,
+    mut q: NodeQ,
+) -> Result {
+    let images: Vec<Entity> = selection
+        .nodes
+        .iter()
+        .copied()
+        .filter(|entity| {
+            q.get(*entity)
+                .ok()
+                .is_some_and(|(_, _, _, node)| node.image().is_some())
+        })
+        .collect();
+    if images.len() < 2 {
+        return Ok(());
+    }
+
+    let ctx = contexts.ctx_mut()?;
+    let below_tabs = ctx
+        .data_mut(|data| {
+            data.get_persisted::<egui::Rect>(egui::Id::new(crate::canvas::TAB_BAR_RECT_ID))
+        })
+        .map(|rect| rect.max.y)
+        .unwrap_or(36.0);
+    let mut per_row = settings.per_row.max(1);
+    let mut align = false;
+    egui::Area::new(egui::Id::new("refcanvas_align"))
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-10.0, below_tabs + 8.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Per row");
+                    ui.add(
+                        egui::DragValue::new(&mut per_row)
+                            .range(1u32..=50)
+                            .speed(0.05),
+                    );
+                    if ui.button("Align").clicked() {
+                        align = true;
+                    }
+                });
+            });
+        });
+    settings.per_row = per_row.max(1);
+    if align {
+        align_images_to_rows(&images, settings.per_row, &mut q, &selection, &mut undo);
+    }
+    Ok(())
+}
+
+/// Place selected images in rows of `columns`. Reading order is top to bottom,
+/// then left to right. The grid stays anchored at the selection's top-left.
+fn align_images_to_rows(
+    images: &[Entity],
+    columns: u32,
+    q: &mut NodeQ,
+    selection: &Selection,
+    undo: &mut UndoStack,
+) {
+    let before = capture_snapshots(q, selection);
+    let items: Vec<(Entity, Pose)> = images
+        .iter()
+        .filter_map(|entity| {
+            q.get(*entity)
+                .ok()
+                .map(|(_, tf, _, node)| (*entity, manipulate::current_pose(tf, node)))
+        })
+        .collect();
+    if items.len() < 2 {
+        return;
+    }
+    let poses: Vec<Pose> = items.iter().map(|(_, pose)| *pose).collect();
+    let centers = pack_row_centers(&poses, columns, ALIGN_GAP);
+    for ((entity, pose), center) in items.into_iter().zip(centers) {
+        if let Ok((_, mut tf, mut sprite, mut node)) = q.get_mut(entity) {
+            let new_pose = Pose { center, ..pose };
+            manipulate::set_pose(&mut tf, Some(&mut sprite), &mut node, &new_pose);
+        }
+    }
+    commit_changed(undo, q, before);
+}
+
+/// Centers for a uniform grid. `top_left` of the group stays put; each image
+/// keeps its own size and sits in the middle of a cell sized to the largest
+/// image, with `gap` between cells.
+fn pack_row_centers(poses: &[Pose], columns: u32, gap: f32) -> Vec<Vec2> {
+    if poses.is_empty() {
+        return Vec::new();
+    }
+    let cols = columns.max(1) as usize;
+    let mut order: Vec<usize> = (0..poses.len()).collect();
+    order.sort_by(|&a, &b| {
+        poses[b]
+            .center
+            .y
+            .total_cmp(&poses[a].center.y)
+            .then(poses[a].center.x.total_cmp(&poses[b].center.x))
+    });
+    let extents: Vec<Vec2> = poses
+        .iter()
+        .map(|pose| crate::canvas::hit::aabb_of(pose).size())
+        .collect();
+    let max_w = extents
+        .iter()
+        .map(|extent| extent.x)
+        .fold(1.0_f32, f32::max);
+    let max_h = extents
+        .iter()
+        .map(|extent| extent.y)
+        .fold(1.0_f32, f32::max);
+    let Some(union) = manipulate::union_aabb(poses) else {
+        return vec![Vec2::ZERO; poses.len()];
+    };
+    let mut centers = vec![Vec2::ZERO; poses.len()];
+    for (n, index) in order.into_iter().enumerate() {
+        let col = n % cols;
+        let row = n / cols;
+        let cell_left = union.min.x + col as f32 * (max_w + gap);
+        let cell_top = union.max.y - row as f32 * (max_h + gap);
+        centers[index] = Vec2::new(cell_left + max_w * 0.5, cell_top - max_h * 0.5);
+    }
+    centers
+}
+
 fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
@@ -1336,7 +1599,6 @@ fn hud(
     view: Res<View>,
     selection: Res<Selection>,
     queue: Res<ImportQueue>,
-    update: Res<crate::update::UpdateStatus>,
     notices: Res<crate::feedback::Notices>,
     real: Res<Time<Real>>,
     mut pacer: ResMut<crate::FramePacer>,
@@ -1433,22 +1695,7 @@ fn hud(
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                if let Some(badge) = update.badge_text() {
-                    egui::Frame::NONE
-                        .fill(egui::Color32::from_rgb(255, 210, 0))
-                        .corner_radius(0)
-                        .inner_margin(egui::Margin::symmetric(4, 1))
-                        .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new(badge)
-                                    .monospace()
-                                    .size(12.0)
-                                    .color(egui::Color32::BLACK),
-                            );
-                        });
-                } else {
-                    ui.label(text(format!("v{}", env!("CARGO_PKG_VERSION"))).weak());
-                }
+                ui.label(text(format!("v{}", env!("CARGO_PKG_VERSION"))).weak());
                 if !selection.nodes.is_empty() && selection.nodes.len() > 1 {
                     ui.label(text(format!("{} selected", selection.nodes.len())).weak());
                 }
@@ -1467,4 +1714,31 @@ fn hud(
         });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pack_row_centers;
+    use crate::canvas::node::Pose;
+    use bevy::prelude::Vec2;
+
+    #[test]
+    fn six_images_wrap_after_five_columns() {
+        let poses: Vec<Pose> = (0..6)
+            .map(|i| Pose {
+                center: Vec2::new(i as f32 * 100.0, 0.0),
+                size: Vec2::splat(10.0),
+                rot: 0.0,
+            })
+            .collect();
+        let centers = pack_row_centers(&poses, 5, 16.0);
+        assert_eq!(centers.len(), 6);
+        let row0 = centers[0].y;
+        for center in &centers[..5] {
+            assert!((center.y - row0).abs() < 1e-3);
+        }
+        assert!(centers[5].y < row0 - 10.0);
+        assert!((centers[5].x - centers[0].x).abs() < 1e-3);
+        assert!(centers[1].x > centers[0].x);
+    }
 }

@@ -648,6 +648,40 @@ fn ensure_loaded(
     Ok(())
 }
 
+/// Write one tab's nodes before a share copy. The active tab also stores its
+/// camera; a background tab keeps the camera it already saved.
+pub(crate) fn flush_tab(
+    tabs: &mut Tabs,
+    id: u64,
+    view: &View,
+    q: &mut Query<(Entity, &Transform, &mut CanvasNode, &Sprite, &TabOwner)>,
+) {
+    let Some(index) = tabs.index_of(id) else {
+        return;
+    };
+    if index == tabs.active {
+        save_active(tabs, view, q);
+        return;
+    }
+    let tabs = &mut *tabs;
+    let clock = &mut tabs.clock;
+    let tab = &mut tabs.stored[index];
+    if !tab.loaded {
+        return;
+    }
+    if persist::save_nodes(
+        tab.id,
+        &mut tab.journal,
+        &mut tab.merge,
+        &mut tab.state,
+        clock,
+        q,
+    ) {
+        tab.state_dirty = true;
+        tab.checkpoint_dirty = true;
+    }
+}
+
 /// Persist the active tab's nodes + camera.
 fn save_active(
     tabs: &mut Tabs,

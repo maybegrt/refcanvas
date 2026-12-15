@@ -4729,7 +4729,6 @@ dependencies = [
  "image",
  "rfd",
  "rusqlite",
- "semver",
  "serde",
  "serde_json",
  "ureq",

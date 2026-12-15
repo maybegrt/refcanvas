@@ -27,6 +27,9 @@ pub struct TextEdit {
     pub target: Option<Entity>,
     pub text: String,
     pub focus_me: bool,
+    /// Select the whole buffer once after a new label is created, so the
+    /// first key replaces the "Label" placeholder.
+    pub select_all: bool,
     pub had_focus: bool,
     /// Last primary press, shared with link double-click detection.
     pub last_press: Option<(std::time::Instant, Entity)>,
@@ -164,6 +167,7 @@ pub fn create_text(
     edit.target = Some(entity);
     edit.text = body;
     edit.focus_me = true;
+    edit.select_all = true;
     edit.had_focus = false;
     entity
 }
@@ -237,11 +241,15 @@ fn sync_labels(
         if logical.x < 1.0 || logical.y < 1.0 {
             continue;
         }
-        let scale = Vec2::new(
-            node.size.x / logical.x.max(1.0),
-            node.size.y / logical.y.max(1.0),
-        );
-        let want_scale = Vec3::new(scale.x, scale.y, 1.0);
+        // Keep the box at the glyph aspect (height wins) and scale both axes
+        // by the same factor, so a resize never stretches the letters.
+        let width = (node.size.y * logical.x / logical.y.max(1.0)).max(1.0);
+        if (node.size.x - width).abs() > 0.5 {
+            node.size.x = width;
+            sprite.custom_size = Some(node.size);
+        }
+        let scale = node.size.y / logical.y.max(1.0);
+        let want_scale = Vec3::new(scale, scale, 1.0);
         if tf.scale != want_scale {
             tf.scale = want_scale;
         }
@@ -318,6 +326,19 @@ fn edit_ui(
                 if edit.focus_me {
                     resp.request_focus();
                     edit.focus_me = false;
+                }
+                if edit.select_all {
+                    let end = edit.text.chars().count();
+                    let mut state = bevy_egui::egui::TextEdit::load_state(ui.ctx(), resp.id)
+                        .unwrap_or_default();
+                    state
+                        .cursor
+                        .set_char_range(Some(bevy_egui::egui::text::CCursorRange::two(
+                            bevy_egui::egui::text::CCursor::new(0),
+                            bevy_egui::egui::text::CCursor::new(end),
+                        )));
+                    state.store(ui.ctx(), resp.id);
+                    edit.select_all = false;
                 }
                 if resp.has_focus() {
                     edit.had_focus = true;

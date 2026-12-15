@@ -28,12 +28,6 @@ pub const IMAGE_EXTENSIONS: &[&str] = &[
 /// Title used by every image picker.
 pub const IMAGE_PICKER_TITLE: &str = "Import reference images";
 
-/// Which dialog a message result belongs to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MessageId {
-    UpdateAvailable { version: String, url: String },
-}
-
 type BoxedFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 
 /// Native dialogs requested by the app.
@@ -49,7 +43,6 @@ pub struct Dialogs {
 enum Active {
     Folder(BoxedFuture<Option<PathBuf>>),
     Files(BoxedFuture<Vec<PathBuf>>),
-    Message(BoxedFuture<(MessageId, rfd::MessageDialogResult)>),
 }
 
 /// Attach the dialog to the Bevy window.
@@ -66,19 +59,11 @@ fn with_parent(dialog: rfd::AsyncFileDialog) -> rfd::AsyncFileDialog {
     })
 }
 
-fn message_with_parent(dialog: rfd::AsyncMessageDialog) -> rfd::AsyncMessageDialog {
-    WINIT_WINDOWS.with_borrow(|windows| match windows.windows.values().next() {
-        Some(window) => dialog.set_parent(&**window),
-        None => dialog,
-    })
-}
-
 /// Finished dialog results, drained by the systems that act on them.
 #[derive(Resource, Default)]
 pub struct DialogResults {
     pub folders: Vec<PathBuf>,
     pub files: Vec<PathBuf>,
-    pub messages: Vec<(MessageId, rfd::MessageDialogResult)>,
 }
 
 impl Dialogs {
@@ -88,9 +73,10 @@ impl Dialogs {
     }
 
     /// Show a folder picker. Ignored while another dialog is open.
-    pub fn pick_folder(&mut self, title: &str) {
+    /// Returns false when a dialog is already on screen.
+    pub fn pick_folder(&mut self, title: &str) -> bool {
         if self.is_open() {
-            return;
+            return false;
         }
         let title = title.to_string();
         let dialog = with_parent(rfd::AsyncFileDialog::new().set_title(title));
@@ -101,6 +87,7 @@ impl Dialogs {
                 .map(|handle| handle.path().to_path_buf())
         };
         self.active = Some(Active::Folder(Box::pin(future)));
+        true
     }
 
     /// Show the standard image picker.
@@ -134,26 +121,6 @@ impl Dialogs {
         };
         self.active = Some(Active::Files(Box::pin(future)));
     }
-
-    /// Show a yes/no message box.
-    pub fn ask(&mut self, title: &str, text: String, id: MessageId) {
-        if self.is_open() {
-            return;
-        }
-        let title = title.to_string();
-        let dialog = message_with_parent(
-            rfd::AsyncMessageDialog::new()
-                .set_title(title)
-                .set_description(text)
-                .set_level(rfd::MessageLevel::Info)
-                .set_buttons(rfd::MessageButtons::YesNo),
-        );
-        let future = async move {
-            let result = dialog.show().await;
-            (id, result)
-        };
-        self.active = Some(Active::Message(Box::pin(future)));
-    }
 }
 
 pub struct DialogsPlugin;
@@ -183,12 +150,6 @@ fn poll_dialogs(mut dialogs: NonSendMut<Dialogs>, mut results: ResMut<DialogResu
             if let Poll::Ready(files) = future.as_mut().poll(&mut cx) {
                 dialogs.active = None;
                 results.files.extend(files);
-            }
-        }
-        Active::Message(future) => {
-            if let Poll::Ready((id, result)) = future.as_mut().poll(&mut cx) {
-                dialogs.active = None;
-                results.messages.push((id, result));
             }
         }
     }

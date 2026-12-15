@@ -478,6 +478,7 @@ pub fn pointer_events(
                         text_edit.target = Some(entity);
                         text_edit.text = text.body.clone();
                         text_edit.focus_me = true;
+                        text_edit.select_all = false;
                         text_edit.had_focus = false;
                         selection.nodes = vec![entity];
                         *interaction = Interaction::Idle;

@@ -1,10 +1,10 @@
 //! Camera / viewport control.
 //!
 //! Viewport navigation:
-//! - Alt+MMB drag (or plain MMB drag, or Space+LMB drag): pan
+//! - Alt+MMB drag, plain MMB drag, or Space+LMB drag: pan
 //! - Alt+RMB drag: dolly (zoom), anchored at the cursor
 //! - Mouse wheel: zoom at cursor
-//! - Trackpad two-finger drag: pan (the system sends it as precise scrolling)
+//! - Trackpad two-finger drag: pan (precise / pixel scroll)
 //! - Ctrl/Cmd + scroll: zoom, for trackpads and wheels alike
 //!
 //! The view state is stored in f64 so panning far away from the origin stays
@@ -236,27 +236,32 @@ pub fn view_input(
 
     let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
 
-    // ---- Scroll: wheel zooms, a trackpad two-finger drag pans ----
+    // ---- Scroll: a mouse wheel zooms, a trackpad two-finger drag pans ----
     let zoom_modifier = keys.pressed(KeyCode::ControlLeft)
         || keys.pressed(KeyCode::ControlRight)
         || keys.pressed(KeyCode::SuperLeft)
         || keys.pressed(KeyCode::SuperRight);
     if !mouse_busy && cursor.is_some() && scroll.delta != Vec2::ZERO {
-        let action = scroll_action(gesture.active, zoom_modifier);
-        match (scroll_unit_lines(&scroll), action) {
-            (Some(delta), ScrollAction::Pan) => {
+        let action = scroll_action(scroll.unit, gesture.active, zoom_modifier);
+        match action {
+            ScrollAction::Pan => {
                 // Deltas follow the finger: dragging down scrolls the content
-                // up, which moves the camera the other way. Pan straight from
-                // the device pixels (not the line conversion) and scale them
-                // so the canvas tracks the hand at a natural speed.
+                // up, which moves the camera the other way. Pan from the
+                // device pixels (a classic line gesture is scaled up to the
+                // same pixel size) so the canvas tracks the hand.
                 view.wheel_pan = true;
-                view.pan_pixels(delta * PAN_GAIN, wpp);
+                let pixels = match scroll.unit {
+                    MouseScrollUnit::Pixel => scroll.delta,
+                    MouseScrollUnit::Line => scroll.delta * SCROLL_PIXELS_PER_LINE,
+                };
+                view.pan_pixels(pixels * PAN_GAIN, wpp);
             }
-            (Some(lines), ScrollAction::Zoom) => {
+            ScrollAction::Zoom => {
                 view.wheel_pan = false;
-                view.zoom_log(-lines.y as f64 * ZOOM_WHEEL_SENSITIVITY, cursor);
+                if let Some(lines) = scroll_unit_lines(&scroll) {
+                    view.zoom_log(-lines.y as f64 * ZOOM_WHEEL_SENSITIVITY, cursor);
+                }
             }
-            (None, _) => {}
         }
     }
     // Keep the grabbing cursor through the quiet frames of a gesture (the
@@ -320,28 +325,47 @@ pub fn view_input(
 pub struct WheelGesture {
     /// True between `Started` and `Ended` of a precise-scroll gesture.
     pub active: bool,
+    /// Seconds since the last pixel-scroll event. Windows touchpads never
+    /// send `Ended`, so the gesture expires after a short quiet gap.
+    quiet: f32,
 }
 
 /// Track the precise-scroll gesture phase.
 pub fn track_wheel_gesture(
+    time: Res<Time>,
     mut wheels: MessageReader<bevy::input::mouse::MouseWheel>,
     mut gesture: ResMut<WheelGesture>,
 ) {
+    let mut saw_pixel = false;
     for wheel in wheels.read() {
-        // Only a trackpad reports a real gesture lifecycle. A classic wheel
-        // sends `Moved` for every notch, which must never latch a pan; a line
-        // event also clears a gesture left dangling by a lost end event.
+        // A classic wheel sends line events. Those must never latch a pan,
+        // and they also clear a gesture left dangling by a lost end event.
         if wheel.unit == MouseScrollUnit::Line {
             gesture.active = false;
+            gesture.quiet = 0.0;
+            saw_pixel = false;
             continue;
         }
+        saw_pixel = true;
         match wheel.phase {
             bevy::input::touch::TouchPhase::Started => gesture.active = true,
             bevy::input::touch::TouchPhase::Ended | bevy::input::touch::TouchPhase::Canceled => {
-                gesture.active = false
+                gesture.active = false;
             }
-            _ => {}
+            // Windows reports a touchpad as pixel `Moved` with no start/end.
+            _ => gesture.active = true,
         }
+    }
+    if saw_pixel && gesture.active {
+        gesture.quiet = 0.0;
+    } else if gesture.active {
+        gesture.quiet += time.delta_secs();
+        if gesture.quiet > 0.15 {
+            gesture.active = false;
+            gesture.quiet = 0.0;
+        }
+    } else {
+        gesture.quiet = 0.0;
     }
 }
 
@@ -352,10 +376,13 @@ pub(crate) enum ScrollAction {
     Zoom,
 }
 
-/// Trackpad gestures pan; anything with a zoom modifier, and any device that
-/// does not report a gesture (a classic wheel), zooms.
-fn scroll_action(gesture_active: bool, zoom_modifier: bool) -> ScrollAction {
-    if gesture_active && !zoom_modifier {
+/// Pixel scroll (a trackpad) pans. A classic wheel zooms. Ctrl/Cmd zooms either
+/// device. A line event that still carries a gesture phase pans too, which is
+/// how some platforms report a two-finger drag.
+fn scroll_action(unit: MouseScrollUnit, gesture_active: bool, zoom_modifier: bool) -> ScrollAction {
+    if zoom_modifier {
+        ScrollAction::Zoom
+    } else if unit == MouseScrollUnit::Pixel || gesture_active {
         ScrollAction::Pan
     } else {
         ScrollAction::Zoom
@@ -490,12 +517,29 @@ mod tests {
     #[test]
     fn only_trackpad_gestures_pan() {
         // A classic wheel never reports a gesture: it must zoom.
-        assert_eq!(scroll_action(false, false), ScrollAction::Zoom);
-        // Two-finger trackpad drag pans.
-        assert_eq!(scroll_action(true, false), ScrollAction::Pan);
+        assert_eq!(
+            scroll_action(MouseScrollUnit::Line, false, false),
+            ScrollAction::Zoom
+        );
+        // Two-finger trackpad drag arrives as pixels and pans.
+        assert_eq!(
+            scroll_action(MouseScrollUnit::Pixel, false, false),
+            ScrollAction::Pan
+        );
+        // A line event that still carries a gesture phase pans too.
+        assert_eq!(
+            scroll_action(MouseScrollUnit::Line, true, false),
+            ScrollAction::Pan
+        );
         // Cmd/Ctrl always means zoom, even mid-gesture.
-        assert_eq!(scroll_action(true, true), ScrollAction::Zoom);
-        assert_eq!(scroll_action(false, true), ScrollAction::Zoom);
+        assert_eq!(
+            scroll_action(MouseScrollUnit::Pixel, true, true),
+            ScrollAction::Zoom
+        );
+        assert_eq!(
+            scroll_action(MouseScrollUnit::Line, false, true),
+            ScrollAction::Zoom
+        );
     }
 
     #[test]
