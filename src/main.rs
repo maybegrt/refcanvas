@@ -3,11 +3,11 @@
 mod canvas;
 mod clipboard;
 mod dialogs;
+mod feedback;
 mod instance;
 mod project;
 mod theme;
 mod ui;
-mod update;
 
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
@@ -89,9 +89,7 @@ fn prefer_x11_for_always_on_top() {
         let number = rest.split('.').next().unwrap_or("0");
         let socket = format!("/tmp/.X11-unix/X{number}");
         if !std::path::Path::new(&socket).exists() {
-            eprintln!(
-                "refcanvas: always-on-top needs X11 compatibility, but {socket} is missing"
-            );
+            eprintln!("refcanvas: always-on-top needs X11 compatibility, but {socket} is missing");
             return;
         }
     }
@@ -248,7 +246,6 @@ fn main() {
         project::ProjectPlugin,
         clipboard::ClipboardPlugin,
         ThemePlugin,
-        update::UpdatePlugin,
     ));
 
     // Dev helper: `refcanvas --import <folder>`

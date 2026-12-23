@@ -156,6 +156,48 @@ pub struct SavedNode {
     pub crop_w: Option<f32>,
     pub crop_h: Option<f32>,
     pub px_scale: Option<f32>,
+    /// `https://…` or an app scheme such as `notion://…`. Absent on old rows.
+    #[serde(default)]
+    pub link: Option<String>,
+    /// Page a web-imported image was downloaded from.
+    #[serde(default)]
+    pub source_url: Option<String>,
+    /// Palette index for text labels and free-standing strokes.
+    #[serde(default)]
+    pub color: Option<u8>,
+    /// Image doodles, or the single stroke of a `kind: "stroke"` node.
+    /// Points are texel space on an image and local space on a free stroke.
+    #[serde(default)]
+    pub strokes: Vec<SavedStroke>,
+    /// Image-only: hide this image's doodles without deleting them.
+    #[serde(default)]
+    pub strokes_hidden: bool,
+    /// Free-stroke local space the points were authored in. The node's `w`/`h`
+    /// are the current (possibly scaled) size.
+    #[serde(default)]
+    pub stroke_space: Option<[f32; 2]>,
+    /// Skill-tree card identity and connections. Absent on plain labels and
+    /// on rows written before cards existed. Older builds ignore the field
+    /// and still load the node as `kind: "text"`.
+    #[serde(default)]
+    pub card: Option<SavedCard>,
+}
+
+/// Persisted skill-tree card. Keys are UUID strings so a connection survives
+/// undo, which respawns the node under a new operation-log id.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+pub struct SavedCard {
+    pub key: String,
+    #[serde(default)]
+    pub edges: Vec<String>,
+}
+
+/// One stored doodle. `pts` is a list of `[x, y]` in the stroke's local space.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SavedStroke {
+    pub pts: Vec<[f32; 2]>,
+    pub color: u8,
+    pub width: f32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -986,6 +1028,274 @@ mod tests {
         std::fs::write(&path, complete).unwrap();
         read_project(&root, &mut state, &mut marks).unwrap();
         assert_eq!(state.nodes.len(), 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn legacy_image_json_without_new_fields_still_loads() {
+        let json = r#"{"kind":"image","x":1.0,"y":2.0,"w":3.0,"h":4.0,"rot":0.0,"z":1.0,"src":"images/a.png","flip_x":false,"flip_y":false}"#;
+        let node: SavedNode = serde_json::from_str(json).unwrap();
+        assert_eq!(node.kind, "image");
+        assert!(node.link.is_none());
+        assert!(node.source_url.is_none());
+        assert!(node.strokes.is_empty());
+        assert!(!node.strokes_hidden);
+        assert!(node.color.is_none());
+        assert!(node.stroke_space.is_none());
+        assert!(node.card.is_none());
+    }
+
+    #[test]
+    fn text_without_card_still_loads_and_card_round_trips() {
+        let plain = r#"{"kind":"text","x":1.0,"y":2.0,"w":80.0,"h":36.0,"rot":0.0,"z":1.0,"flip_x":false,"flip_y":false,"label":"Label"}"#;
+        let node: SavedNode = serde_json::from_str(plain).unwrap();
+        assert_eq!(node.kind, "text");
+        assert!(node.card.is_none());
+
+        let card = SavedNode {
+            kind: "text".into(),
+            x: 4.0,
+            y: 5.0,
+            w: 200.0,
+            h: 64.0,
+            z: 2.0,
+            label: Some("Bone armor".into()),
+            color: Some(9),
+            card: Some(SavedCard {
+                key: "11111111-1111-4111-8111-111111111111".into(),
+                edges: vec!["22222222-2222-4222-8222-222222222222".into()],
+            }),
+            ..Default::default()
+        };
+        let bytes = serde_json::to_vec(&card).unwrap();
+        let restored: SavedNode = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(restored, card);
+        assert_eq!(
+            restored.card.as_ref().unwrap().edges,
+            vec!["22222222-2222-4222-8222-222222222222"]
+        );
+    }
+
+    #[test]
+    fn card_connections_survive_delete_and_undo_respawn() {
+        let root = std::env::temp_dir().join(format!(
+            "refcanvas-card-undo-{}-{}",
+            std::process::id(),
+            NONCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("checkpoints")).unwrap();
+        let mut journal = Journal::create(&root.join("journal"), "dev").unwrap();
+        let mut clock = clock("dev");
+
+        let id_a = Uuid::now_v7();
+        let id_b = Uuid::now_v7();
+        let key_a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        let key_b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        let card_node = |key: &str, edge: &str, label: &str, x: f32| SavedNode {
+            kind: "text".into(),
+            x,
+            y: 0.0,
+            w: 200.0,
+            h: 64.0,
+            z: 1.0,
+            label: Some(label.into()),
+            color: Some(9),
+            card: Some(SavedCard {
+                key: key.into(),
+                edges: vec![edge.into()],
+            }),
+            ..Default::default()
+        };
+
+        journal
+            .append(vec![
+                Op {
+                    id: id_a,
+                    rev: clock.tick(),
+                    deleted: false,
+                    node: Some(card_node(key_a, key_b, "Bones", 0.0)),
+                },
+                Op {
+                    id: id_b,
+                    rev: clock.tick(),
+                    deleted: false,
+                    node: Some(card_node(key_b, key_a, "Drain", 240.0)),
+                },
+            ])
+            .unwrap();
+
+        let mut state = MergeState::default();
+        let mut marks = Marks::default();
+        read_project(&root, &mut state, &mut marks).unwrap();
+        assert_eq!(
+            state.nodes[&id_b]
+                .node
+                .as_ref()
+                .unwrap()
+                .card
+                .as_ref()
+                .unwrap()
+                .edges,
+            vec![key_a.to_string()]
+        );
+
+        journal
+            .append(vec![Op {
+                id: id_a,
+                rev: clock.tick(),
+                deleted: true,
+                node: None,
+            }])
+            .unwrap();
+        read_project(&root, &mut state, &mut marks).unwrap();
+        assert!(state.nodes[&id_a].deleted);
+        assert_eq!(
+            state.nodes[&id_b]
+                .node
+                .as_ref()
+                .unwrap()
+                .card
+                .as_ref()
+                .unwrap()
+                .edges,
+            vec![key_a.to_string()],
+            "the neighbor keeps the deleted card key so undo can relink"
+        );
+
+        // Undo respawns the node under a new operation-log id, but the card
+        // key is the same, so the surviving edge matches again.
+        let id_a2 = Uuid::now_v7();
+        journal
+            .append(vec![Op {
+                id: id_a2,
+                rev: clock.tick(),
+                deleted: false,
+                node: Some(card_node(key_a, key_b, "Bones", 0.0)),
+            }])
+            .unwrap();
+        read_project(&root, &mut state, &mut marks).unwrap();
+        let restored = state.nodes[&id_a2].node.as_ref().unwrap();
+        assert_eq!(restored.card.as_ref().unwrap().key, key_a);
+        assert_eq!(restored.card.as_ref().unwrap().edges, vec![key_b.to_string()]);
+        assert_eq!(
+            state.nodes[&id_b]
+                .node
+                .as_ref()
+                .unwrap()
+                .card
+                .as_ref()
+                .unwrap()
+                .edges,
+            vec![key_a.to_string()]
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn text_stroke_and_attached_ink_round_trip_through_the_journal() {
+        let root = std::env::temp_dir().join(format!(
+            "refcanvas-oplog-kinds-{}-{}",
+            std::process::id(),
+            NONCE.load(Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("checkpoints")).unwrap();
+        let mut journal = Journal::create(&root.join("journal"), "dev").unwrap();
+        let mut clock = clock("dev");
+
+        let text_id = Uuid::now_v7();
+        let stroke_id = Uuid::now_v7();
+        let image_id = Uuid::now_v7();
+        let text = SavedNode {
+            kind: "text".into(),
+            x: 10.0,
+            y: 20.0,
+            w: 80.0,
+            h: 36.0,
+            z: 3.0,
+            label: Some("cluster A\nline 2".into()),
+            color: Some(15),
+            link: Some("notion://page".into()),
+            ..Default::default()
+        };
+        let stroke = SavedNode {
+            kind: "stroke".into(),
+            x: 1.0,
+            y: 2.0,
+            w: 30.0,
+            h: 10.0,
+            rot: 0.5,
+            z: 4.0,
+            color: Some(9),
+            strokes: vec![SavedStroke {
+                pts: vec![[0.0, 0.0], [10.0, 4.0], [20.0, 0.0]],
+                color: 9,
+                width: 2.0,
+            }],
+            stroke_space: Some([30.0, 10.0]),
+            ..Default::default()
+        };
+        let image = SavedNode {
+            kind: "image".into(),
+            x: 0.0,
+            y: 0.0,
+            w: 100.0,
+            h: 80.0,
+            z: 1.0,
+            src: Some("images/ab.png".into()),
+            hash: Some("ab".into()),
+            img_w: Some(100),
+            img_h: Some(80),
+            source_url: Some("https://cdn.example/ab.png".into()),
+            strokes_hidden: true,
+            link: Some("https://www.notion.so/ref".into()),
+            strokes: vec![SavedStroke {
+                pts: vec![[5.0, 6.0], [15.0, 16.0]],
+                color: 12,
+                width: 3.0,
+            }],
+            ..Default::default()
+        };
+
+        journal
+            .append(vec![
+                Op {
+                    id: text_id,
+                    rev: clock.tick(),
+                    deleted: false,
+                    node: Some(text.clone()),
+                },
+                Op {
+                    id: stroke_id,
+                    rev: clock.tick(),
+                    deleted: false,
+                    node: Some(stroke.clone()),
+                },
+                Op {
+                    id: image_id,
+                    rev: clock.tick(),
+                    deleted: false,
+                    node: Some(image.clone()),
+                },
+            ])
+            .unwrap();
+        drop(journal);
+
+        let mut state = MergeState::default();
+        let mut marks = HashMap::new();
+        read_project(&root, &mut state, &mut marks).unwrap();
+        assert_eq!(state.nodes[&text_id].node.clone().unwrap(), text);
+        assert_eq!(state.nodes[&stroke_id].node.clone().unwrap(), stroke);
+        assert_eq!(state.nodes[&image_id].node.clone().unwrap(), image);
+        assert_eq!(
+            state.nodes[&image_id].node.as_ref().unwrap().strokes[0].pts,
+            vec![[5.0, 6.0], [15.0, 16.0]]
+        );
+
+        // A second read is a no-op: the journal mark covers the lines.
+        let changes = read_project(&root, &mut state, &mut marks).unwrap();
+        assert!(changes.is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 }

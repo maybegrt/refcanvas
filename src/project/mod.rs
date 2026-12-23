@@ -5,9 +5,11 @@ pub mod import;
 pub mod local;
 pub mod oplog;
 pub mod persist;
+pub mod share;
 pub mod store;
 pub mod sync;
 pub mod tabs;
+pub mod web;
 
 use bevy::prelude::*;
 
@@ -25,6 +27,9 @@ impl Plugin for ProjectPlugin {
             .init_resource::<tabs::TabRequests>()
             .init_resource::<sync::SyncTimer>()
             .init_resource::<sync::PathProbe>()
+            .init_resource::<share::FolderPurpose>()
+            .init_resource::<share::ShareState>()
+            .init_resource::<share::ShareDialog>()
             .add_systems(
                 Startup,
                 (
@@ -35,7 +40,14 @@ impl Plugin for ProjectPlugin {
                 )
                     .chain(),
             )
+            .add_systems(
+                Update,
+                share::claim_share_folder
+                    .before(tabs::tab_shortcuts)
+                    .before(tabs::process_requests),
+            )
             .add_systems(Update, tabs::tab_shortcuts.before(tabs::process_requests))
+            .add_systems(Update, share::poll_share.after(tabs::process_requests))
             .add_systems(
                 Update,
                 (

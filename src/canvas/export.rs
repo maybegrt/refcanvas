@@ -113,11 +113,11 @@ fn paint(
     // Output rows of the (rotated) node's world AABB.
     let quad = aabb_of(&n.pose);
     let x0 = ((quad.min.x - bounds.min.x) * scale).floor().max(0.0) as u32;
-    let x1 = (((quad.max.x - bounds.min.x) * scale).ceil() as i64)
-        .clamp(0, out.width() as i64) as u32;
+    let x1 =
+        (((quad.max.x - bounds.min.x) * scale).ceil() as i64).clamp(0, out.width() as i64) as u32;
     let y0 = ((bounds.max.y - quad.max.y) * scale).floor().max(0.0) as u32;
-    let y1 = (((bounds.max.y - quad.min.y) * scale).ceil() as i64)
-        .clamp(0, out.height() as i64) as u32;
+    let y1 =
+        (((bounds.max.y - quad.min.y) * scale).ceil() as i64).clamp(0, out.height() as i64) as u32;
 
     let (sin, cos) = n.pose.rot.sin_cos();
     let half = n.pose.size * 0.5;
@@ -222,7 +222,12 @@ mod tests {
     use super::*;
 
     /// Write a tiny PNG to the temp dir and build an `ExportNode` for it.
-    fn node(img: &image::RgbaImage, pose: Pose, crop: Rect, px_scale: f32) -> (PathBuf, ExportNode) {
+    fn node(
+        img: &image::RgbaImage,
+        pose: Pose,
+        crop: Rect,
+        px_scale: f32,
+    ) -> (PathBuf, ExportNode) {
         let path = std::env::temp_dir().join(format!(
             "refcanvas-export-{}-{:p}.png",
             std::process::id(),
@@ -260,7 +265,12 @@ mod tests {
             size: Vec2::new(3.0, 2.0),
             rot: 0.0,
         };
-        let (path, n) = node(&img, pose, Rect::from_corners(Vec2::ZERO, Vec2::new(3.0, 2.0)), 1.0);
+        let (path, n) = node(
+            &img,
+            pose,
+            Rect::from_corners(Vec2::ZERO, Vec2::new(3.0, 2.0)),
+            1.0,
+        );
         let out = flatten(&[n]).unwrap();
         let _ = std::fs::remove_file(path);
 
@@ -285,7 +295,10 @@ mod tests {
         // A B C D
         // E F G H
         let mut img = image::RgbaImage::new(4, 2);
-        for (i, p) in [(255u8, 0u8), (0, 255), (0, 0), (255, 255)].into_iter().enumerate() {
+        for (i, p) in [(255u8, 0u8), (0, 255), (0, 0), (255, 255)]
+            .into_iter()
+            .enumerate()
+        {
             img.put_pixel(i as u32, 0, rgba(p.0, 0, 0, 255));
             img.put_pixel(i as u32, 1, rgba(0, p.1, 0, 255));
         }
@@ -319,7 +332,12 @@ mod tests {
             size: Vec2::new(2.0, 1.0),
             rot: std::f32::consts::FRAC_PI_2, // 90° CCW
         };
-        let (path, n) = node(&img, pose, Rect::from_corners(Vec2::ZERO, Vec2::new(2.0, 1.0)), 1.0);
+        let (path, n) = node(
+            &img,
+            pose,
+            Rect::from_corners(Vec2::ZERO, Vec2::new(2.0, 1.0)),
+            1.0,
+        );
         let out = flatten(&[n]).unwrap();
         let _ = std::fs::remove_file(path);
 

@@ -1725,10 +1725,8 @@ unsafe fn public_window_callback_inner(
         },
 
         WM_MOUSEWHEEL => {
-            use crate::event::MouseScrollDelta::LineDelta;
-
-            let value = (wparam >> 16) as i16;
-            let value = value as f32 / WHEEL_DELTA as f32;
+            let raw = (wparam >> 16) as i16;
+            let value = raw as f32 / WHEEL_DELTA as f32;
 
             update_modifiers(window, userdata);
 
@@ -1736,7 +1734,7 @@ unsafe fn public_window_callback_inner(
                 window_id: RootWindowId(WindowId(window)),
                 event: WindowEvent::MouseWheel {
                     device_id: DEVICE_ID,
-                    delta: LineDelta(0.0, value),
+                    delta: wheel_scroll_delta(raw, 0.0, value),
                     phase: TouchPhase::Moved,
                 },
             });
@@ -1745,10 +1743,9 @@ unsafe fn public_window_callback_inner(
         },
 
         WM_MOUSEHWHEEL => {
-            use crate::event::MouseScrollDelta::LineDelta;
-
-            let value = (wparam >> 16) as i16;
-            let value = -value as f32 / WHEEL_DELTA as f32; // NOTE: inverted! See https://github.com/rust-windowing/winit/pull/2105/
+            let raw = (wparam >> 16) as i16;
+            // NOTE: inverted! See https://github.com/rust-windowing/winit/pull/2105/
+            let value = -raw as f32 / WHEEL_DELTA as f32;
 
             update_modifiers(window, userdata);
 
@@ -1756,7 +1753,7 @@ unsafe fn public_window_callback_inner(
                 window_id: RootWindowId(WindowId(window)),
                 event: WindowEvent::MouseWheel {
                     device_id: DEVICE_ID,
-                    delta: LineDelta(value, 0.0),
+                    delta: wheel_scroll_delta(raw, value, 0.0),
                     phase: TouchPhase::Moved,
                 },
             });
@@ -2673,4 +2670,48 @@ fn get_pointer_move_kind(
     } else {
         PointerMoveKind::None
     }
+}
+
+/// A precision touchpad becomes a pixel delta so the app can pan. A mouse
+/// notch stays a line delta so the wheel still zooms. One detent is 100 px,
+/// which matches the app's pixels-per-line constant: Ctrl+scroll then zooms
+/// the same amount on both devices.
+fn wheel_scroll_delta(raw: i16, x_lines: f32, y_lines: f32) -> crate::event::MouseScrollDelta {
+    if windows_touchpad_scroll(raw) {
+        const PIXELS_PER_NOTCH: f64 = 100.0;
+        crate::event::MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+            x_lines as f64 * PIXELS_PER_NOTCH,
+            y_lines as f64 * PIXELS_PER_NOTCH,
+        ))
+    } else {
+        crate::event::MouseScrollDelta::LineDelta(x_lines, y_lines)
+    }
+}
+
+/// `GetCurrentInputMessageSource` distinguishes a precision touchpad from a
+/// mouse while the wheel message is being handled. If the source is missing,
+/// a delta that is not a whole notch is treated as a touchpad.
+fn windows_touchpad_scroll(raw: i16) -> bool {
+    #[repr(C)]
+    struct InputMessageSource {
+        device_type: i32,
+        origin_id: i32,
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetCurrentInputMessageSource(source: *mut InputMessageSource) -> i32;
+    }
+    const IMDT_MOUSE: i32 = 2;
+    const IMDT_TOUCHPAD: i32 = 16;
+    let mut source = InputMessageSource { device_type: 0, origin_id: 0 };
+    let ok = unsafe { GetCurrentInputMessageSource(&mut source) } != 0;
+    if ok {
+        if source.device_type == IMDT_TOUCHPAD {
+            return true;
+        }
+        if source.device_type == IMDT_MOUSE {
+            return false;
+        }
+    }
+    raw % (WHEEL_DELTA as i16) != 0
 }
