@@ -441,6 +441,7 @@ fn record_of(
         NodeKind::Text(text) => NodeData::Text {
             body: text.body.clone(),
             color: text.color,
+            card: text.card.clone(),
         },
         NodeKind::Image(img) => NodeData::Image(img.data.clone()),
         NodeKind::Frame(frame) => NodeData::Frame {

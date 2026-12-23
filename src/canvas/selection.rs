@@ -91,6 +91,8 @@ pub enum Interaction {
     },
     Scale(ScaleDrag),
     Rotate(RotateDrag),
+    /// Dragging a skill-tree connection. Node move/scale stays idle.
+    Connect,
 }
 
 impl Interaction {
@@ -309,6 +311,9 @@ pub fn pointer_events(
     let egui_busy = egui_pointer_busy(&mut contexts);
 
     if pointer.just_released {
+        if matches!(*interaction, Interaction::Connect) {
+            return;
+        }
         // A Shift press that never became a drag is a Shift click: toggle the
         // pressed node back out of the selection (dragging moves it instead).
         let toggle = match &*interaction {
@@ -340,6 +345,9 @@ pub fn pointer_events(
     }
 
     if !pointer.just_pressed || egui_busy || (pointer.is_touch && pointer.touch_pan) {
+        return;
+    }
+    if matches!(*interaction, Interaction::Connect) {
         return;
     }
     // Brush and eraser own the primary button. Space+drag still pans; that
@@ -604,7 +612,7 @@ pub fn apply_interaction(
     let snap_view = snap_view_rect(&window, camera, cam_tf, wpp);
 
     match &mut *interaction {
-        Interaction::Idle | Interaction::PendingMove { .. } => {}
+        Interaction::Idle | Interaction::PendingMove { .. } | Interaction::Connect => {}
         Interaction::Move {
             start_world,
             snapshots,
@@ -721,3 +729,4 @@ pub fn cancel_interaction(interaction: &mut Interaction, q: &mut NodeQ) {
     }
     *interaction = Interaction::Idle;
 }
+

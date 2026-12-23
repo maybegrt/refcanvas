@@ -100,7 +100,7 @@ pub fn update_cursor(
             Interaction::Move { .. } | Interaction::PendingMove { .. } => {
                 Some(SystemCursorIcon::Move)
             }
-            Interaction::Rotate(_) => Some(SystemCursorIcon::Crosshair),
+            Interaction::Rotate(_) | Interaction::Connect => Some(SystemCursorIcon::Crosshair),
             // Nothing special under the pointer: reset to the default arrow,
             // otherwise the handle cursor would stay stuck.
             _ => Some(match tool.tool {

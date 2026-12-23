@@ -98,10 +98,18 @@ pub fn hit_frame_with_radii(
         }
     };
     for i in 0..4 {
-        consider(world.distance(corner_world(frame, i)), HitKind::Corner(i), &mut best);
+        consider(
+            world.distance(corner_world(frame, i)),
+            HitKind::Corner(i),
+            &mut best,
+        );
     }
     for i in 0..4 {
-        consider(world.distance(edge_world(frame, i)), HitKind::Edge(i), &mut best);
+        consider(
+            world.distance(edge_world(frame, i)),
+            HitKind::Edge(i),
+            &mut best,
+        );
     }
     if best.is_some() {
         return best.map(|(_, k)| k);

@@ -105,6 +105,7 @@ enum PendingMenu {
     EditLink(Entity),
     EditText(Entity),
     AddLabel(Vec2),
+    AddNode(Vec2),
     TextColor(Entity, u8),
 }
 
@@ -190,6 +191,7 @@ enum MenuAction {
     ToggleStrokes,
     EditText,
     AddLabel,
+    AddNode,
     TextColor(u8),
 }
 
@@ -446,6 +448,9 @@ fn context_menu_ui(
                     if ui.button("Add label").clicked() {
                         action = Some(MenuAction::AddLabel);
                     }
+                    if ui.button("Add node").clicked() {
+                        action = Some(MenuAction::AddNode);
+                    }
                 }
             });
         });
@@ -569,6 +574,9 @@ fn context_menu_ui(
             }
             MenuAction::AddLabel => {
                 menu.pending = Some(PendingMenu::AddLabel(menu.world));
+            }
+            MenuAction::AddNode => {
+                menu.pending = Some(PendingMenu::AddNode(menu.world));
             }
             MenuAction::TextColor(color) => {
                 if let Some(target) = menu.node {
@@ -948,6 +956,19 @@ fn drain_menu_pending(
         PendingMenu::AddLabel(world) => {
             let tab_id = tabs.active_id().unwrap_or(0);
             let entity = crate::canvas::text::create_text(
+                &mut commands,
+                &mut zc,
+                &mut undo,
+                tab_id,
+                world,
+                tool.color,
+                &mut text_edit,
+            );
+            selection.nodes = vec![entity];
+        }
+        PendingMenu::AddNode(world) => {
+            let tab_id = tabs.active_id().unwrap_or(0);
+            let entity = crate::canvas::text::create_card(
                 &mut commands,
                 &mut zc,
                 &mut undo,

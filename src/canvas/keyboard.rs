@@ -29,6 +29,7 @@ pub struct ShortcutCtx<'w> {
     pub tabs: Res<'w, Tabs>,
     pub tool: ResMut<'w, super::draw::DrawTool>,
     pub text_edit: ResMut<'w, super::text::TextEdit>,
+    pub graph: ResMut<'w, super::graph::GraphUi>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -130,6 +131,9 @@ pub fn shortcuts(
 
     // ---- Delete ----
     if keys.any_just_pressed([KeyCode::Delete, KeyCode::Backspace]) {
+        if super::graph::delete_selected_edge(&mut ctx.graph, &mut ctx.undo, &mut q) {
+            return;
+        }
         let tab_id = ctx.tabs.active_id().unwrap_or(0);
         manipulate::delete_selection_undoable(
             &mut ctx.selection,
@@ -145,7 +149,11 @@ pub fn shortcuts(
     if keys.just_pressed(KeyCode::Escape) {
         if ctx.tool.tool != super::draw::Tool::Select {
             ctx.tool.tool = super::draw::Tool::Select;
+        } else if matches!(*ctx.interaction, Interaction::Connect) {
+            ctx.graph.drag = None;
+            *ctx.interaction = Interaction::Idle;
         } else if ctx.interaction.is_idle() {
+            ctx.graph.selected = None;
             ctx.selection.clear();
         } else {
             selection::cancel_interaction(&mut ctx.interaction, &mut q);
@@ -160,6 +168,23 @@ pub fn shortcuts(
     }
     if !ctrl && keys.just_pressed(KeyCode::KeyV) {
         ctx.tool.tool = super::draw::Tool::Select;
+    }
+    if !ctrl && keys.just_pressed(KeyCode::KeyN) {
+        let at = window
+            .cursor_position()
+            .and_then(|c| camera.0.viewport_to_world_2d(camera.1, c).ok())
+            .unwrap_or_else(|| ctx.view.center.as_vec2());
+        let tab_id = ctx.tabs.active_id().unwrap_or(0);
+        let entity = super::text::create_card(
+            &mut commands,
+            &mut ctx.zc,
+            &mut ctx.undo,
+            tab_id,
+            at,
+            ctx.tool.color,
+            &mut ctx.text_edit,
+        );
+        ctx.selection.nodes = vec![entity];
     }
     if !ctrl && keys.just_pressed(KeyCode::KeyT) {
         let at = window

@@ -285,6 +285,17 @@ pub fn apply_remote_changes(
                             &mut labels,
                         );
                     }
+                    if saved.kind == "text" {
+                        if persist::card_from_saved(&saved).is_some() {
+                            commands
+                                .entity(entity)
+                                .insert(crate::canvas::node::GraphCard);
+                        } else {
+                            commands
+                                .entity(entity)
+                                .remove::<crate::canvas::node::GraphCard>();
+                        }
+                    }
                 } else {
                     commands.entity(entity).despawn();
                     selection.nodes.retain(|selected| *selected != entity);
@@ -420,6 +431,7 @@ fn patch_entity(
             text.color = color;
             // The saved box is the fitted size; don't measure it again.
             text.fitted_revision = text.revision;
+            text.card = persist::card_from_saved(saved);
         }
         NodeKind::Stroke(stroke) => {
             if let Some(stored) = saved.strokes.first() {

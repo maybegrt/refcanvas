@@ -52,7 +52,9 @@ pub struct ClipboardPlugin;
 impl Plugin for ClipboardPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SystemClipboard>()
-            .add_systems(Update, (poll_copy, poll_paste).chain());
+            .init_resource::<crate::canvas::graph_import::PendingTable>()
+            .add_systems(Update, (poll_copy, poll_paste).chain())
+            .add_systems(Update, crate::canvas::graph_import::apply_pending_table);
     }
 }
 
@@ -98,6 +100,8 @@ enum PastePayload {
     Files(Vec<PathBuf>),
     Image(image::RgbaImage),
     Urls(Vec<String>),
+    /// Tab-separated skill table. Checked before image data.
+    Table(String),
     Empty,
 }
 
@@ -213,7 +217,11 @@ fn poll_copy(mut sc: ResMut<SystemClipboard>) {
     sc.history.truncate(COPY_HISTORY);
 }
 
-fn poll_paste(mut sc: ResMut<SystemClipboard>, mut queue: ResMut<ImportQueue>) {
+fn poll_paste(
+    mut sc: ResMut<SystemClipboard>,
+    mut queue: ResMut<ImportQueue>,
+    mut pending_table: ResMut<crate::canvas::graph_import::PendingTable>,
+) {
     let payload = {
         let Some(task) = sc.paste.as_mut() else {
             return;
@@ -233,6 +241,11 @@ fn poll_paste(mut sc: ResMut<SystemClipboard>, mut queue: ResMut<ImportQueue>) {
         PastePayload::Urls(urls) => {
             info!("clipboard: pasted {} url(s)", urls.len());
             import::enqueue_urls(&mut queue, at, urls);
+        }
+        PastePayload::Table(text) => {
+            info!("clipboard: pasted a skill table");
+            pending_table.text = Some(text);
+            pending_table.at = at;
         }
         PastePayload::Image(image) => {
             info!(
@@ -312,7 +325,14 @@ fn read_clipboard() -> PastePayload {
         }
     }
 
-    // Raw image data (screenshots, "Copy image" in a browser, image editors, …).
+    // A spreadsheet copy often includes both a picture and the cell text.
+    // Prefer the table so Ctrl+V builds the skill tree.
+    if let Ok(text) = cb.get_text()
+        && crate::canvas::graph_import::looks_like_table(&text)
+    {
+        return PastePayload::Table(text);
+    }
+
     // Raw image data (screenshots, "Copy image" in a browser, image editors, …).
     match cb.get_image() {
         Ok(img) => {

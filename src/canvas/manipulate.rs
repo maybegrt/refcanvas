@@ -647,6 +647,14 @@ pub fn duplicate_selection(
     commands: &mut Commands,
     zc: &mut ZCounter,
 ) -> Vec<super::undo::NodeRecord> {
+    let mut key_map = std::collections::HashMap::new();
+    for e in &selection.nodes {
+        if let Ok((_, _, _, node)) = q.get(*e)
+            && let Some(card) = node.kind.card()
+        {
+            key_map.insert(card.key, uuid::Uuid::now_v7());
+        }
+    }
     let mut out = Vec::new();
     for e in &selection.nodes {
         let Ok((_, tf, _, node)) = q.get(*e) else {
@@ -688,6 +696,7 @@ pub fn duplicate_selection(
             NodeKind::Text(text) => {
                 let body = text.body.clone();
                 let color = text.color;
+                let card = text.card.as_ref().map(|card| remap_card(card, &key_map));
                 let entity = super::text::spawn_text(
                     commands,
                     tab_id,
@@ -699,12 +708,13 @@ pub fn duplicate_selection(
                     z,
                     link.clone(),
                     true,
+                    card.clone(),
                 );
                 super::undo::NodeRecord {
                     entity,
                     tab_id,
                     link,
-                    data: super::undo::NodeData::Text { body, color },
+                    data: super::undo::NodeData::Text { body, color, card },
                     snap: NodeSnapshot {
                         pose,
                         z,
@@ -747,6 +757,23 @@ pub fn duplicate_selection(
         out.push(record);
     }
     out
+}
+
+/// New key for a duplicated card. Connections survive only when the other end
+/// was duplicated in the same copy.
+pub fn remap_card(
+    card: &crate::canvas::node::Card,
+    key_map: &std::collections::HashMap<uuid::Uuid, uuid::Uuid>,
+) -> crate::canvas::node::Card {
+    let key = key_map.get(&card.key).copied().unwrap_or(card.key);
+    let mut edges: Vec<uuid::Uuid> = card
+        .edges
+        .iter()
+        .filter_map(|edge| key_map.get(edge).copied())
+        .collect();
+    edges.sort();
+    edges.dedup();
+    crate::canvas::node::Card { key, edges }
 }
 
 // ---------------------------------------------------------------------------
@@ -798,4 +825,33 @@ pub fn focus_poses_with_margin(
         DVec2::new(fit.center().x as f64, fit.center().y as f64),
         log_new,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remap_card;
+    use crate::canvas::node::Card;
+    use std::collections::HashMap;
+    use uuid::Uuid;
+
+    #[test]
+    fn duplicate_keeps_links_only_between_copied_cards() {
+        let a = Uuid::now_v7();
+        let b = Uuid::now_v7();
+        let outside = Uuid::now_v7();
+        let a2 = Uuid::now_v7();
+        let b2 = Uuid::now_v7();
+        let mut map = HashMap::new();
+        map.insert(a, a2);
+        map.insert(b, b2);
+        let card = Card {
+            key: a,
+            edges: vec![b, outside],
+        };
+        let copied = remap_card(&card, &map);
+        assert_eq!(copied.key, a2);
+        assert_eq!(copied.edges, vec![b2]);
+        assert_eq!(card.key, a);
+        assert_eq!(card.edges, vec![b, outside]);
+    }
 }

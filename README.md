@@ -40,6 +40,14 @@ Personal build for collecting references and Midjourney concept art. Projects st
 - A failed download shows an orange line in the status bar. The frame is not blocked.
 - Right-click an image that has a source address → **Copy source URL**.
 
+### Skill tree nodes
+
+- **N**, or right-click empty canvas → **Add node**. A card wraps its text and grows to fit. Scale it to mark a more important skill.
+- Hover a card to show a handle on each side. Drag a handle onto another card to connect them. Drop it on empty canvas to create a new connected card.
+- Click a line to select it. Drag either end onto another card to reconnect, or onto empty canvas to disconnect. **Delete** removes the selected line.
+- A card can have any number of connections. **Ctrl+D** keeps the connections between the copied cards.
+- Copy a spreadsheet table with **Power**, **Effect** and **Notes** columns and press **Ctrl+V**. Each Power becomes a hub, each row a card, and notes that say "cross with …" link that card to the named hub.
+
 ### Links
 
 - Right-click an image, frame or label → **Set link…**. `https://…` and app schemes such as `notion://…` are both fine.

@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use super::camera::View;
 use super::hit::{CORNER_DIRS, corner_world, edge_world, rot2};
 use super::manipulate::{self, current_pose};
-use super::node::{InactiveTab, CanvasNode, Pose, TabOwner};
+use super::node::{CanvasNode, InactiveTab, Pose, TabOwner};
 use super::selection::{Interaction, Selection};
 use super::snap::SnapGuide;
 use crate::project::tabs::Tabs;

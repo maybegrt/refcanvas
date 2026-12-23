@@ -6,6 +6,8 @@ pub mod draw;
 pub mod export;
 pub mod frames;
 pub mod gizmos;
+pub mod graph;
+pub mod graph_import;
 pub mod grid;
 pub mod hit;
 pub mod ink;
@@ -145,6 +147,7 @@ impl Plugin for CanvasPlugin {
             ink::InkPlugin,
             text::TextPlugin,
             draw::DrawPlugin,
+            graph::GraphPlugin,
         ))
         .init_resource::<camera::View>()
         .init_resource::<selection::Selection>()

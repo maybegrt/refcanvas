@@ -239,6 +239,7 @@ pub fn spawn_saved_node(
             saved.z,
             saved.link.clone(),
             true,
+            card_from_saved(saved),
         ));
     }
     if saved.kind == "stroke" {
@@ -480,6 +481,30 @@ pub fn save_nodes(
     true
 }
 
+pub(crate) fn card_from_saved(saved: &SavedNode) -> Option<crate::canvas::node::Card> {
+    let stored = saved.card.as_ref()?;
+    let key = uuid::Uuid::parse_str(&stored.key).ok()?;
+    let mut edges: Vec<uuid::Uuid> = stored
+        .edges
+        .iter()
+        .filter_map(|edge| uuid::Uuid::parse_str(edge).ok())
+        .filter(|edge| *edge != key)
+        .collect();
+    edges.sort();
+    edges.dedup();
+    Some(crate::canvas::node::Card { key, edges })
+}
+
+pub(crate) fn card_to_saved(card: &crate::canvas::node::Card) -> crate::project::oplog::SavedCard {
+    let mut edges: Vec<String> = card.edges.iter().map(|edge| edge.to_string()).collect();
+    edges.sort();
+    edges.dedup();
+    crate::project::oplog::SavedCard {
+        key: card.key.to_string(),
+        edges,
+    }
+}
+
 /// Fill in defaults that the scene derives on spawn, so the saved baseline
 /// matches what the ECS will report on the next diff. Missing crop/scale fields
 /// come from older rows and must not look like a local edit.
@@ -497,6 +522,14 @@ pub(crate) fn normalize_saved(mut saved: SavedNode) -> SavedNode {
         saved.color = Some(crate::canvas::palette::clamp_index(
             saved.color.unwrap_or(15),
         ));
+        if let Some(card) = saved.card.as_mut() {
+            card.edges.sort();
+            card.edges.dedup();
+            card.edges.retain(|edge| edge != &card.key && uuid::Uuid::parse_str(edge).is_ok());
+            if uuid::Uuid::parse_str(&card.key).is_err() {
+                saved.card = None;
+            }
+        }
         return saved;
     }
     if saved.kind == "stroke" {
@@ -583,6 +616,7 @@ pub(crate) fn saved_from(tf: &Transform, node: &CanvasNode, sprite: &Sprite) -> 
             saved.kind = "text".to_string();
             saved.label = Some(text.body.clone());
             saved.color = Some(text.color);
+            saved.card = text.card.as_ref().map(card_to_saved);
         }
         NodeKind::Stroke(stroke) => {
             saved.kind = "stroke".to_string();
@@ -845,6 +879,34 @@ mod tests {
         assert_eq!(loader.queues[&1].len(), 1);
         loader.forget(1);
         assert!(!loader.queues.contains_key(&1));
+    }
+
+    #[test]
+    fn card_fields_survive_normalize_and_plain_text_stays_plain() {
+        let key = uuid::Uuid::now_v7();
+        let other = uuid::Uuid::now_v7();
+        let saved = normalize_saved(SavedNode {
+            kind: "text".into(),
+            w: 180.0,
+            h: 48.0,
+            label: Some("Drain faster".into()),
+            card: Some(crate::project::oplog::SavedCard {
+                key: key.to_string(),
+                edges: vec![other.to_string(), other.to_string(), key.to_string()],
+            }),
+            ..Default::default()
+        });
+        let card = card_from_saved(&saved).expect("card");
+        assert_eq!(card.key, key);
+        assert_eq!(card.edges, vec![other]);
+
+        let plain = normalize_saved(SavedNode {
+            kind: "text".into(),
+            label: Some("Label".into()),
+            ..Default::default()
+        });
+        assert!(plain.card.is_none());
+        assert!(card_from_saved(&plain).is_none());
     }
 
     #[test]

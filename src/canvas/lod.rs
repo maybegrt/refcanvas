@@ -15,7 +15,9 @@ use bevy::window::{PrimaryWindow, RequestRedraw};
 
 use super::camera::{View, ViewMotion, world_per_logical_px};
 use super::hit::{aabb_of, rects_overlap};
-use super::node::{CanvasNode, FullLoadTask, ImageNode, InactiveTab, Pose, TabOwner, to_bevy_image_with_usage};
+use super::node::{
+    CanvasNode, FullLoadTask, ImageNode, InactiveTab, Pose, TabOwner, to_bevy_image_with_usage,
+};
 use crate::project::tabs::Tabs;
 
 /// Viewport expansion factor when deciding what to load.
@@ -83,11 +85,13 @@ pub struct TexTuning {
 
 impl Default for TexTuning {
     fn default() -> Self {
-        let f = |key: &str| std::env::var(key).ok().and_then(|v| v.trim().parse::<f64>().ok());
+        let f = |key: &str| {
+            std::env::var(key)
+                .ok()
+                .and_then(|v| v.trim().parse::<f64>().ok())
+        };
         Self {
-            keep_ratio: f("REF_TEX_KEEP_RATIO")
-                .unwrap_or(0.6)
-                .clamp(0.05, 0.8) as f32,
+            keep_ratio: f("REF_TEX_KEEP_RATIO").unwrap_or(0.6).clamp(0.05, 0.8) as f32,
             evict_secs: f("REF_TEX_EVICT_SECS").unwrap_or(0.5).max(0.0),
             motion_idle_secs: f("REF_TEX_MOTION_IDLE_SECS").unwrap_or(0.15).max(0.0),
             max_evictions_per_frame: f("REF_TEX_EVICT_PER_FRAME")
@@ -232,7 +236,9 @@ pub fn suspend_inactive_textures(
 ) {
     for (entity, mut node, mut sprite) in &mut nodes {
         commands.entity(entity).remove::<FullLoadTask>();
-        let Some(img) = node.image_mut() else { continue };
+        let Some(img) = node.image_mut() else {
+            continue;
+        };
         if img.full.take().is_some() {
             sprite.image = img.data.preview.clone();
             sprite.rect = Some(img.data.tier_rect(false));
@@ -257,7 +263,8 @@ pub fn park_inactive_meshes(
     meshes: Query<(Entity, &Mesh2d), With<InactiveTab>>,
 ) {
     for (entity, mesh) in meshes.iter().take(TAB_MESHES_PER_FRAME) {
-        commands.entity(entity)
+        commands
+            .entity(entity)
             .insert(ParkedMesh(mesh.clone()))
             .remove::<(Mesh2d, MeshMaterial2d<SpriteMeshMaterial>)>();
     }
@@ -268,7 +275,10 @@ pub fn resume_active_meshes(
     meshes: Query<(Entity, &ParkedMesh), Without<InactiveTab>>,
 ) {
     for (entity, mesh) in meshes.iter().take(TAB_MESHES_PER_FRAME) {
-        commands.entity(entity).insert(mesh.0.clone()).remove::<ParkedMesh>();
+        commands
+            .entity(entity)
+            .insert(mesh.0.clone())
+            .remove::<ParkedMesh>();
     }
 }
 
@@ -286,14 +296,17 @@ pub fn ensure_full_textures(
     tuning: Res<TexTuning>,
     resize: Res<crate::WindowResize>,
     mut commands: Commands,
-    mut q: Query<(
-        Entity,
-        &Transform,
-        &mut CanvasNode,
-        Option<&FullLoadTask>,
-        Option<&FullLoadBackoff>,
-        &TabOwner,
-    ), Without<InactiveTab>>,
+    mut q: Query<
+        (
+            Entity,
+            &Transform,
+            &mut CanvasNode,
+            Option<&FullLoadTask>,
+            Option<&FullLoadBackoff>,
+            &TabOwner,
+        ),
+        Without<InactiveTab>,
+    >,
 ) {
     // A live window resize churns visibility every frame. Don't start new
     // decodes mid-drag: they would finish and upload while the user is still
@@ -375,8 +388,8 @@ pub fn ensure_full_textures(
         let task = AsyncComputeTaskPool::get().spawn(async move {
             use bevy::asset::RenderAssetUsages;
             let bytes = std::fs::read(&path).map_err(|err| format!("read failed: {err}"))?;
-            let dyn_img = image::load_from_memory(&bytes)
-                .map_err(|err| format!("decode failed: {err}"))?;
+            let dyn_img =
+                image::load_from_memory(&bytes).map_err(|err| format!("decode failed: {err}"))?;
             Ok(to_bevy_image_with_usage(dyn_img, RenderAssetUsages::all()))
         });
         commands.entity(entity).insert(FullLoadTask(task));
@@ -660,13 +673,16 @@ pub fn update_texture_samplers(
     mut images: ResMut<Assets<Image>>,
     mut sprite_materials: ResMut<Assets<SpriteMeshMaterial>>,
     mut tex_state: ResMut<GpuTextureState>,
-    mut q: Query<(
-        &Transform,
-        &mut CanvasNode,
-        &mut Sprite,
-        Option<&mut MeshMaterial2d<SpriteMeshMaterial>>,
-        &TabOwner,
-    ), Without<InactiveTab>>,
+    mut q: Query<
+        (
+            &Transform,
+            &mut CanvasNode,
+            &mut Sprite,
+            Option<&mut MeshMaterial2d<SpriteMeshMaterial>>,
+            &TabOwner,
+        ),
+        Without<InactiveTab>,
+    >,
 ) {
     let Some(active_id) = tabs.active_id() else {
         return;

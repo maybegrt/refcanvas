@@ -5,12 +5,12 @@
 
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
-use bevy::text::{Font, FontSource, TextLayoutInfo};
+use bevy::text::{Font, FontSource, Justify, TextBounds, TextLayout, TextLayoutInfo};
 
 use super::camera::View;
 use super::hit;
 use super::manipulate::{self, ZCounter};
-use super::node::{CanvasNode, NodeKind, Pose, TabOwner, TextNode};
+use super::node::{CanvasNode, Card, GraphCard, NodeKind, Pose, TabOwner, TextNode};
 use super::palette;
 use super::undo::{UndoEntry, UndoStack};
 use crate::project::oplog::NodeId;
@@ -38,6 +38,48 @@ pub struct TextEdit {
 const REF_FONT_PX: f32 = 64.0;
 /// World height of a label the first time it is measured.
 const DEFAULT_HEIGHT: f32 = 36.0;
+/// Card wrap width in the label font's layout pixels.
+pub const CARD_WRAP_PX: f32 = 720.0;
+/// Default card width in world units. Height grows with the wrapped text.
+pub const CARD_WIDTH: f32 = 260.0;
+/// Hub cards start wider so a branch reads as more important, like a Notable.
+pub const HUB_WIDTH: f32 = 300.0;
+/// Padding inside a card, world units, before the user scales it.
+pub const CARD_PAD: f32 = 14.0;
+const CARD_MIN_HEIGHT: f32 = 52.0;
+const CARD_TEXT: Color = Color::srgb(0.95, 0.95, 0.95);
+/// Cards may hold a skill description; plain labels stay short.
+pub const CARD_TEXT_LIMIT: usize = 2000;
+const LABEL_TEXT_LIMIT: usize = 500;
+
+/// Conservative box for a card before the real text layout lands.
+/// Layout uses this so pasted skill cards do not overlap once they grow.
+pub fn estimated_card_size(body: &str, hub: bool) -> Vec2 {
+    let width = if hub { HUB_WIDTH } else { CARD_WIDTH };
+    let pad = CARD_PAD * (width / CARD_WIDTH).max(0.25);
+    let inner = (width - pad * 2.0).max(8.0);
+    let scale = inner / CARD_WRAP_PX;
+    // IBM Plex Sans averages a bit over half an em per character.
+    let chars_per_line = (CARD_WRAP_PX / (REF_FONT_PX * 0.55)).max(8.0);
+    let mut lines = 0.0f32;
+    for para in body.split('\n') {
+        let chars = para.chars().count() as f32;
+        lines += (chars / chars_per_line).ceil().max(1.0);
+    }
+    let line_h = REF_FONT_PX * 1.3 * scale;
+    let height = (lines * line_h + pad * 2.0).max(CARD_MIN_HEIGHT * (width / CARD_WIDTH));
+    Vec2::new(width, height)
+}
+
+/// Dark fill tinted with the card's palette color.
+pub fn card_fill(color: u8) -> Color {
+    let c = palette::color(color).to_srgba();
+    Color::srgb(
+        c.red * 0.22 + 0.10,
+        c.green * 0.22 + 0.10,
+        c.blue * 0.22 + 0.10,
+    )
+}
 
 pub struct TextPlugin;
 
@@ -66,8 +108,10 @@ pub fn spawn_text(
     z: f32,
     link: Option<String>,
     fitted: bool,
+    card: Option<Card>,
 ) -> Entity {
     let revision = 1;
+    let is_card = card.is_some();
     let node = commands
         .spawn((
             CanvasNode {
@@ -78,12 +122,20 @@ pub fn spawn_text(
                     revision,
                     fitted_revision: if fitted { revision } else { 0 },
                     fit_wait: if fitted { 0 } else { 2 },
+                    card,
                 }),
                 size: pose.size,
                 rotation: pose.rot,
                 link,
             },
-            Sprite::from_color(Color::NONE, pose.size.max(Vec2::splat(1.0))),
+            Sprite::from_color(
+                if is_card {
+                    card_fill(color)
+                } else {
+                    Color::NONE
+                },
+                pose.size.max(Vec2::splat(1.0)),
+            ),
             Transform {
                 translation: Vec3::new(pose.center.x, pose.center.y, z),
                 rotation: Quat::from_rotation_z(pose.rot),
@@ -97,19 +149,32 @@ pub fn spawn_text(
             },
         ))
         .id();
-    commands.spawn((
-        Text2d::new(body),
-        TextFont {
-            font_size: bevy::text::FontSize::Px(REF_FONT_PX),
-            ..default()
-        },
-        TextColor(palette::color(color)),
-        Anchor::CENTER,
-        Transform::from_xyz(0.0, 0.0, 0.1),
-        TextBody(node),
-        TabOwner(tab_id),
-        ChildOf(node),
-    ));
+    let body_entity = commands
+        .spawn((
+            Text2d::new(body),
+            TextFont {
+                font_size: bevy::text::FontSize::Px(REF_FONT_PX),
+                ..default()
+            },
+            TextColor(if is_card {
+                CARD_TEXT
+            } else {
+                palette::color(color)
+            }),
+            Anchor::CENTER,
+            Transform::from_xyz(0.0, 0.0, 0.1),
+            TextBody(node),
+            TabOwner(tab_id),
+            ChildOf(node),
+        ))
+        .id();
+    if is_card {
+        commands.entity(node).insert(GraphCard);
+        commands.entity(body_entity).insert((
+            TextBounds::new_horizontal(CARD_WRAP_PX),
+            TextLayout::justify(Justify::Center),
+        ));
+    }
     if !visible {
         commands.entity(node).insert(super::node::InactiveTab);
     }
@@ -144,6 +209,7 @@ pub fn create_text(
         z,
         None,
         false,
+        None,
     );
     undo.push(UndoEntry::Added {
         items: vec![super::undo::NodeRecord {
@@ -153,6 +219,7 @@ pub fn create_text(
             data: super::undo::NodeData::Text {
                 body: body.clone(),
                 color,
+                card: None,
             },
             snap: super::node::NodeSnapshot {
                 pose,
@@ -170,6 +237,110 @@ pub fn create_text(
     edit.select_all = true;
     edit.had_focus = false;
     entity
+}
+
+/// Create a skill-tree card at `center` and open the in-place editor.
+pub fn create_card(
+    commands: &mut Commands,
+    zc: &mut ZCounter,
+    undo: &mut UndoStack,
+    tab_id: u64,
+    center: Vec2,
+    color: u8,
+    edit: &mut TextEdit,
+) -> Entity {
+    let card = Card::fresh();
+    let pose = Pose {
+        center,
+        size: Vec2::new(CARD_WIDTH, CARD_MIN_HEIGHT),
+        rot: 0.0,
+    };
+    let z = zc.next();
+    let body = "Node".to_string();
+    let entity = spawn_text(
+        commands,
+        tab_id,
+        true,
+        None,
+        body.clone(),
+        color,
+        pose,
+        z,
+        None,
+        false,
+        Some(card.clone()),
+    );
+    undo.push(UndoEntry::Added {
+        items: vec![super::undo::NodeRecord {
+            entity,
+            tab_id,
+            link: None,
+            data: super::undo::NodeData::Text {
+                body: body.clone(),
+                color,
+                card: Some(card),
+            },
+            snap: super::node::NodeSnapshot {
+                pose,
+                z,
+                flip_x: false,
+                flip_y: false,
+                crop: Rect::from_corners(Vec2::ZERO, Vec2::ONE),
+                px_scale: 1.0,
+            },
+        }],
+    });
+    edit.target = Some(entity);
+    edit.text = body;
+    edit.focus_me = true;
+    edit.select_all = true;
+    edit.had_focus = false;
+    entity
+}
+
+/// Spawn a card with known text and connections, without opening the editor.
+/// Used by table paste.
+pub fn spawn_card_record(
+    commands: &mut Commands,
+    zc: &mut ZCounter,
+    tab_id: u64,
+    body: String,
+    color: u8,
+    pose: Pose,
+    card: Card,
+) -> super::undo::NodeRecord {
+    let z = zc.next();
+    let entity = spawn_text(
+        commands,
+        tab_id,
+        true,
+        None,
+        body.clone(),
+        color,
+        pose,
+        z,
+        None,
+        false,
+        Some(card.clone()),
+    );
+    super::undo::NodeRecord {
+        entity,
+        tab_id,
+        link: None,
+        data: super::undo::NodeData::Text {
+            body,
+            color,
+            card: Some(card),
+        },
+        snap: super::node::NodeSnapshot {
+            pose,
+            z,
+            flip_x: false,
+            flip_y: false,
+            crop: Rect::from_corners(Vec2::ZERO, Vec2::ONE),
+            px_scale: 1.0,
+        },
+    }
 }
 
 fn sync_labels(
@@ -196,19 +367,32 @@ fn sync_labels(
             continue;
         };
         let height_now = node.size.y;
+        let width_now = node.size.x;
         let logical = layout.size / layout.scale_factor.max(1e-4);
         let mut fitted_size = None;
+        let is_card;
         {
             let Some(label) = node.kind.text_mut() else {
                 continue;
             };
+            is_card = label.card.is_some();
             let handle = FontSource::Handle(font.0.clone());
             if text_font.font != handle {
                 text_font.font = handle;
             }
-            let want = palette::color(label.color);
+            let want = if is_card {
+                CARD_TEXT
+            } else {
+                palette::color(label.color)
+            };
             if color.0 != want {
                 color.0 = want;
+            }
+            if is_card {
+                let fill = card_fill(label.color);
+                if sprite.color != fill {
+                    sprite.color = fill;
+                }
             }
             if text.0 != label.body {
                 text.0 = label.body.clone();
@@ -223,13 +407,26 @@ fn sync_labels(
                 && label.fitted_revision != label.revision
                 && label.fit_wait == 0
             {
-                let height = if label.fitted_revision == 0 {
-                    DEFAULT_HEIGHT
+                if is_card {
+                    let width = if label.fitted_revision == 0 {
+                        width_now.max(CARD_WIDTH)
+                    } else {
+                        width_now.max(8.0)
+                    };
+                    let pad = CARD_PAD * (width / CARD_WIDTH).max(0.25);
+                    let inner = (width - pad * 2.0).max(8.0);
+                    let scale = inner / logical.x.max(1.0);
+                    let height = (logical.y * scale + pad * 2.0).max(CARD_MIN_HEIGHT * (width / CARD_WIDTH));
+                    fitted_size = Some(Vec2::new(width, height));
                 } else {
-                    height_now.max(8.0)
-                };
-                let aspect = logical.x / logical.y.max(1.0);
-                fitted_size = Some(Vec2::new((height * aspect).max(8.0), height));
+                    let height = if label.fitted_revision == 0 {
+                        DEFAULT_HEIGHT
+                    } else {
+                        height_now.max(8.0)
+                    };
+                    let aspect = logical.x / logical.y.max(1.0);
+                    fitted_size = Some(Vec2::new((height * aspect).max(8.0), height));
+                }
                 label.fitted_revision = label.revision;
             }
         }
@@ -239,6 +436,21 @@ fn sync_labels(
             note_text_size(&mut undo, body.0, size);
         }
         if logical.x < 1.0 || logical.y < 1.0 {
+            continue;
+        }
+        if is_card {
+            // Scale the wrapped block to the padded card. Width stays the
+            // card width so wrapping does not change when the card is scaled.
+            let pad = CARD_PAD * (node.size.x / CARD_WIDTH).max(0.25);
+            let inner = Vec2::new(
+                (node.size.x - pad * 2.0).max(1.0),
+                (node.size.y - pad * 2.0).max(1.0),
+            );
+            let scale = (inner.x / logical.x.max(1.0)).min(inner.y / logical.y.max(1.0));
+            let want_scale = Vec3::new(scale, scale, 1.0);
+            if tf.scale != want_scale {
+                tf.scale = want_scale;
+            }
             continue;
         }
         // Keep the box at the glyph aspect (height wins) and scale both axes
@@ -362,7 +574,12 @@ fn edit_ui(
     if cancel {
         edit.target = None;
     } else if commit {
-        let next = edit.text.trim().chars().take(500).collect::<String>();
+        let limit = if node.kind.card().is_some() {
+            CARD_TEXT_LIMIT
+        } else {
+            LABEL_TEXT_LIMIT
+        };
+        let next = edit.text.trim().chars().take(limit).collect::<String>();
         let before_size = node.size;
         if let Some(label) = node.kind.text_mut()
             && !next.is_empty()

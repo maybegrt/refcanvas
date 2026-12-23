@@ -13,7 +13,8 @@ use bevy_egui::EguiContexts;
 
 use super::manipulate::{ZCounter, current_pose, set_pose};
 use super::node::{
-    CanvasNode, ImageData, ImageNode, ImageStroke, NodeKind, NodeSnapshot, StrokeNode, TabOwner,
+    CanvasNode, Card, ImageData, ImageNode, ImageStroke, NodeKind, NodeSnapshot, StrokeNode,
+    TabOwner,
 };
 use super::selection::NodeQ;
 use crate::project::tabs::Tabs;
@@ -22,7 +23,11 @@ use crate::project::tabs::Tabs;
 pub enum NodeData {
     Image(ImageData),
     Frame { label: String },
-    Text { body: String, color: u8 },
+    Text {
+        body: String,
+        color: u8,
+        card: Option<Card>,
+    },
     Stroke(StrokeNode),
 }
 
@@ -78,6 +83,19 @@ pub enum UndoEntry {
         before: Option<String>,
         after: Option<String>,
     },
+    /// Skill-tree connections, keyed by card identity so undo still finds the
+    /// cards after a delete respawned them under new entities.
+    CardEdges {
+        items: Vec<CardEdgeChange>,
+    },
+}
+
+/// One card's connection list before and after an edit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CardEdgeChange {
+    pub key: uuid::Uuid,
+    pub before: Vec<uuid::Uuid>,
+    pub after: Vec<uuid::Uuid>,
 }
 
 #[derive(Resource, Default)]
@@ -201,7 +219,7 @@ fn respawn(
             record.snap.z,
             record.link.clone(),
         ),
-        NodeData::Text { body, color } => super::text::spawn_text(
+        NodeData::Text { body, color, card } => super::text::spawn_text(
             commands,
             record.tab_id,
             visible,
@@ -212,6 +230,7 @@ fn respawn(
             record.snap.z,
             record.link.clone(),
             true,
+            card.clone(),
         ),
         NodeData::Stroke(stroke) => super::ink::spawn_stroke_node(
             commands,
@@ -242,6 +261,7 @@ pub fn records_of(entities: &[Entity], active_tab: u64, q: &NodeQ) -> Vec<NodeRe
                 NodeKind::Text(text) => NodeData::Text {
                     body: text.body.clone(),
                     color: text.color,
+                    card: text.card.clone(),
                 },
                 NodeKind::Stroke(stroke) => NodeData::Stroke(stroke.clone()),
             };
@@ -460,6 +480,24 @@ fn apply(
                 before,
                 after,
             }
+        }
+        UndoEntry::CardEdges { items } => {
+            for change in &items {
+                let edges = if undoing {
+                    &change.before
+                } else {
+                    &change.after
+                };
+                for (_, _, _, mut node) in q.iter_mut() {
+                    if let Some(card) = node.kind.card_mut()
+                        && card.key == change.key
+                    {
+                        card.edges = edges.clone();
+                        break;
+                    }
+                }
+            }
+            UndoEntry::CardEdges { items }
         }
     }
 }

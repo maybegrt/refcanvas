@@ -3,6 +3,7 @@
 use bevy::prelude::*;
 use bevy::tasks::Task;
 use std::path::PathBuf;
+use uuid::Uuid;
 
 use crate::project::oplog::NodeId;
 
@@ -58,9 +59,33 @@ pub struct StrokeNode {
     pub space: Vec2,
 }
 
+/// Skill-tree card data stored on a text node. `key` survives undo respawn
+/// (unlike `node_id`, which is assigned again on the next save). `edges` lists
+/// the keys of connected cards; both ends store the link.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    pub key: Uuid,
+    pub edges: Vec<Uuid>,
+}
+
+impl Card {
+    pub fn fresh() -> Self {
+        Self {
+            key: Uuid::now_v7(),
+            edges: Vec::new(),
+        }
+    }
+}
+
+/// Marks a text node that is a skill-tree card. Graph systems query this so
+/// image-only boards skip the card path.
+#[derive(Component)]
+pub struct GraphCard;
+
 /// A short label. `revision` bumps when the text changes; `fitted_revision`
 /// is the revision whose layout has already been turned into `CanvasNode::size`.
 /// `fit_wait` lets a fresh layout land before that measurement.
+/// `card` is set when this label is a connectable skill-tree node.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextNode {
     pub body: String,
@@ -68,6 +93,7 @@ pub struct TextNode {
     pub revision: u64,
     pub fitted_revision: u64,
     pub fit_wait: u8,
+    pub card: Option<Card>,
 }
 
 #[derive(Component)]
@@ -260,6 +286,20 @@ impl NodeKind {
 
     pub fn is_text(&self) -> bool {
         matches!(self, NodeKind::Text(_))
+    }
+
+    pub fn card(&self) -> Option<&Card> {
+        match self {
+            NodeKind::Text(text) => text.card.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn card_mut(&mut self) -> Option<&mut Card> {
+        match self {
+            NodeKind::Text(text) => text.card.as_mut(),
+            _ => None,
+        }
     }
 
     pub fn is_stroke(&self) -> bool {
