@@ -1,0 +1,53 @@
+name: Test builds
+
+# Windows and macOS apps for trying a branch out, kept as run artifacts.
+# Nothing is released and no existing release is touched.
+#
+# Runs by hand once this file is on the default branch; before that, only when
+# the file itself changes on a claude/ branch.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths:
+      - ".github/workflows/test-builds.yml"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: refcanvas-windows-x64
+          path: target/release/refcanvas.exe
+          if-no-files-found: error
+      # After the upload: a failing test should not withhold the build.
+      - name: Test
+        run: cargo test --release --locked
+
+  macos-arm64:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - name: Build the app bundle
+        run: ./scripts/build-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: refcanvas-macos-arm64
+          path: dist/refcanvas-*-macos-arm64.zip
+          if-no-files-found: error
+      - name: Test
+        run: cargo test --release --locked --target aarch64-apple-darwin
