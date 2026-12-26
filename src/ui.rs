@@ -313,7 +313,7 @@ fn context_menu_ui(
                 if has_node {
                     if notes.images > 0
                         && ui
-                            .add(egui::Button::new("Add context…").shortcut_text("C"))
+                            .add(egui::Button::new("Add context…").shortcut_text("T"))
                             .on_hover_text(ADD_CONTEXT_HELP)
                             .clicked()
                     {
@@ -1485,7 +1485,7 @@ fn share_dialog(
     Ok(())
 }
 
-const ADD_CONTEXT_HELP: &str = "Say why these images are here. Saved to context.json for LLMs.";
+const ADD_CONTEXT_HELP: &str = "Say why these images are here (T). Saved to context.json for LLMs.";
 
 /// How many selected images go on each row of Align. Extras wrap underneath.
 #[derive(Resource)]

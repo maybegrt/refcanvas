@@ -28,14 +28,14 @@ Personal build for collecting references and Midjourney concept art. Projects st
 
 ### Labels
 
-- **T**, or right-click empty canvas → **Add label**. A short single- or multi-line label in IBM Plex Sans (the same 16 colors).
+- **T** with no image selected, or right-click empty canvas → **Add label**. A short single- or multi-line label in IBM Plex Sans (the same 16 colors).
 - Double-click to edit. Enter inserts a line; **Ctrl+Enter** or clicking away commits; Escape cancels.
 - Move, scale, rotate and delete it like any other node. Scaling is how you change the size.
 - With one label selected, a color in the bottom bar (or the right-click swatches) recolors it.
 
 ### Context: why an image is on the board
 
-- Select one or more images and press **C**, use **Add context** in the bar at the top right, or right-click → **Add context…**. Type what you like about them, then **Ctrl+Enter** (**Cmd+Enter** on a Mac) or click away to save. Escape cancels.
+- Select one or more images and press **T** (or **C**): a text field opens with the cursor in it, ready to type. Or use **Add context** in the bar at the top right, or right-click → **Add context…**. Write what you like about them, then **Ctrl+Enter** (**Cmd+Enter** on a Mac) or click away to save. Escape cancels.
 - The note is placed next to the image, or above the group. It is an ordinary label: drag it anywhere, scale it, recolor it, double-click to edit. It follows when all of its images move together, and stays put when you move only some of them.
 - Select an image to see its notes: dotted lines run to each note, and the other images the note covers get a dotted outline. Nothing is drawn while nothing is selected.
 - **Arrange notes** puts the selection's notes back around their images. **Link label** (shown with a label and images selected) attaches an existing label, or adds images to a note. Right-click → **Unlink context** detaches it.

@@ -170,8 +170,11 @@ pub fn shortcuts(
     if !ctrl && keys.just_pressed(KeyCode::KeyV) {
         ctx.tool.tool = super::draw::Tool::Select;
     }
-    // ---- C: say what the selected images are here for ----
-    if !ctrl && keys.just_pressed(KeyCode::KeyC) {
+    // ---- T: write text. With images selected it is their context note,
+    // otherwise a plain label at the pointer. C only ever adds context. ----
+    let write = !ctrl && keys.just_pressed(KeyCode::KeyT);
+    let about_images = write && !super::note::target_images(&q, &ctx.selection).is_empty();
+    if about_images || (!ctrl && keys.just_pressed(KeyCode::KeyC)) {
         ctx.notes.0 = Some(super::note::NoteAction::Add);
     }
     if !ctrl && keys.just_pressed(KeyCode::KeyN) {
@@ -191,7 +194,7 @@ pub fn shortcuts(
         );
         ctx.selection.nodes = vec![entity];
     }
-    if !ctrl && keys.just_pressed(KeyCode::KeyT) {
+    if write && !about_images {
         let at = window
             .cursor_position()
             .and_then(|c| camera.0.viewport_to_world_2d(camera.1, c).ok())
