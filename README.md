@@ -33,6 +33,14 @@ Personal build for collecting references and Midjourney concept art. Projects st
 - Move, scale, rotate and delete it like any other node. Scaling is how you change the size.
 - With one label selected, a color in the bottom bar (or the right-click swatches) recolors it.
 
+### Context: why an image is on the board
+
+- Select one or more images and press **C**, use **Add context** in the bar at the top right, or right-click → **Add context…**. Type what you like about them, then **Ctrl+Enter** (**Cmd+Enter** on a Mac) or click away to save. Escape cancels.
+- The note is placed next to the image, or above the group. It is an ordinary label: drag it anywhere, scale it, recolor it, double-click to edit. It follows when all of its images move together, and stays put when you move only some of them.
+- Select an image to see its notes: dotted lines run to each note, and the other images the note covers get a dotted outline. Nothing is drawn while nothing is selected.
+- **Arrange notes** puts the selection's notes back around their images. **Link label** (shown with a label and images selected) attaches an existing label, or adds images to a note. Right-click → **Unlink context** detaches it.
+- Every project folder has a `context.json` for LLMs: each image in `images/` with the notes that apply to it, and each note with the images it covers. It refers to the image files and never copies them. The app rewrites it a few seconds after an edit, so don't edit it by hand. To use it, give the LLM the project folder and tell it to start with `context.json`.
+
 ### Web images
 
 - Paste an `http`/`https` URL with **Ctrl+V** (one URL per line is fine). The file is downloaded in the background into the project's `images/` store and placed as a node. The address is stored on the node.

@@ -181,6 +181,16 @@ pub struct SavedNode {
     /// and still load the node as `kind: "text"`.
     #[serde(default)]
     pub card: Option<SavedCard>,
+    /// Text-only: the images this context note is about. Older builds ignore
+    /// the note fields and show a plain label.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub about: Vec<Uuid>,
+    /// Text-only: laid out as a wrapped paragraph.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wrap: bool,
+    /// Image-only: identity used by `about` when it differs from the node id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_key: Option<Uuid>,
 }
 
 /// Persisted skill-tree card. Keys are UUID strings so a connection survives

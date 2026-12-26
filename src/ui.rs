@@ -17,6 +17,7 @@ use crate::canvas::grid::GridFade;
 use crate::canvas::hit;
 use crate::canvas::manipulate::{self, ZCounter};
 use crate::canvas::node::{FrameLabel, NodeKind, NodeSnapshot, Pose};
+use crate::canvas::note::{self, NoteAction, NoteRequest};
 use crate::canvas::selection::{self, Interaction, NodeQ, Selection};
 use crate::canvas::undo::{UndoEntry, UndoStack, snapshot_of};
 use crate::clipboard::SystemClipboard;
@@ -47,6 +48,8 @@ impl Plugin for UiPlugin {
                     drain_menu_pending,
                     frame_rename_ui,
                     crate::canvas::link::edit_ui,
+                    note::run_actions,
+                    note::draft_ui,
                 )
                     .chain(),
             );
@@ -193,6 +196,7 @@ enum MenuAction {
     AddLabel,
     AddNode,
     TextColor(u8),
+    Note(NoteAction),
 }
 
 #[derive(Clone, Copy)]
@@ -278,6 +282,7 @@ fn context_menu_ui(
         (Entity, &crate::canvas::node::TabOwner),
         Without<crate::canvas::node::InactiveTab>,
     >,
+    mut note_request: ResMut<NoteRequest>,
 ) -> Result {
     if !menu.open {
         return Ok(());
@@ -286,6 +291,7 @@ fn context_menu_ui(
     let mut action: Option<MenuAction> = None;
     let pos = menu.pos;
     let has_node = menu.node.is_some();
+    let notes = note::options(&q, &selection);
     let node_info = menu.node.and_then(|entity| {
         q.get(entity).ok().map(|(_, _, _, node)| {
             (
@@ -305,6 +311,26 @@ fn context_menu_ui(
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_min_width(190.0);
                 if has_node {
+                    if notes.images > 0
+                        && ui
+                            .add(egui::Button::new("Add context…").shortcut_text("C"))
+                            .on_hover_text(ADD_CONTEXT_HELP)
+                            .clicked()
+                    {
+                        action = Some(MenuAction::Note(NoteAction::Add));
+                    }
+                    if notes.link && ui.button("Link label to images").clicked() {
+                        action = Some(MenuAction::Note(NoteAction::Link));
+                    }
+                    if notes.arrange && ui.button("Arrange notes").clicked() {
+                        action = Some(MenuAction::Note(NoteAction::Arrange));
+                    }
+                    if notes.unlink && ui.button("Unlink context").clicked() {
+                        action = Some(MenuAction::Note(NoteAction::Unlink));
+                    }
+                    if notes.images > 0 || notes.unlink {
+                        ui.separator();
+                    }
                     if ui.button("Bring to Front").clicked() {
                         action = Some(MenuAction::BringToFront);
                     }
@@ -458,6 +484,7 @@ fn context_menu_ui(
     if let Some(action) = action {
         menu.open = false;
         match action {
+            MenuAction::Note(action) => note_request.0 = Some(action),
             MenuAction::BringToFront => {
                 let before = capture_snapshots(&q, &selection);
                 for e in selection.nodes.clone() {
@@ -1458,6 +1485,8 @@ fn share_dialog(
     Ok(())
 }
 
+const ADD_CONTEXT_HELP: &str = "Say why these images are here. Saved to context.json for LLMs.";
+
 /// How many selected images go on each row of Align. Extras wrap underneath.
 #[derive(Resource)]
 struct AlignGrid {
@@ -1477,8 +1506,10 @@ fn align_bar(
     selection: Res<Selection>,
     mut settings: ResMut<AlignGrid>,
     mut undo: ResMut<UndoStack>,
+    mut note_request: ResMut<NoteRequest>,
     mut q: NodeQ,
 ) -> Result {
+    let notes = note::options(&q, &selection);
     let images: Vec<Entity> = selection
         .nodes
         .iter()
@@ -1489,7 +1520,7 @@ fn align_bar(
                 .is_some_and(|(_, _, _, node)| node.image().is_some())
         })
         .collect();
-    if images.len() < 2 {
+    if notes.images == 0 && !notes.arrange {
         return Ok(());
     }
 
@@ -1508,6 +1539,34 @@ fn align_bar(
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    if notes.images > 0
+                        && ui
+                            .button("Add context")
+                            .on_hover_text(ADD_CONTEXT_HELP)
+                            .clicked()
+                    {
+                        note_request.0 = Some(NoteAction::Add);
+                    }
+                    if notes.link
+                        && ui
+                            .button("Link label")
+                            .on_hover_text("Make the selected label the context of these images")
+                            .clicked()
+                    {
+                        note_request.0 = Some(NoteAction::Link);
+                    }
+                    if notes.arrange
+                        && ui
+                            .button("Arrange notes")
+                            .on_hover_text("Line the notes up around their images")
+                            .clicked()
+                    {
+                        note_request.0 = Some(NoteAction::Arrange);
+                    }
+                    if images.len() < 2 {
+                        return;
+                    }
+                    ui.separator();
                     ui.label("Per row");
                     ui.add(
                         egui::DragValue::new(&mut per_row)

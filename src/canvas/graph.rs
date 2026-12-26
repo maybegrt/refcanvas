@@ -243,7 +243,7 @@ fn find_card(cards: &CardQ, key: Uuid) -> Option<(Entity, Pose, u8)> {
 }
 
 /// Point where a line toward `toward` meets the card rectangle.
-fn line_anchor(pose: &Pose, toward: Vec2) -> Vec2 {
+pub fn line_anchor(pose: &Pose, toward: Vec2) -> Vec2 {
     let dir = toward - pose.center;
     if dir.length_squared() <= 1e-8 {
         return pose.center;

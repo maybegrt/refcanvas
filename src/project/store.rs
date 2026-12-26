@@ -5,6 +5,7 @@
 //!   journal/       append-only canvas operations (shared, one writer per file)
 //!   checkpoints/   immutable full-state snapshots (shared, one writer per file)
 //!   project.db     legacy single-file database, read once and then left alone
+//!   context.json   notes per image for tools and LLMs (derived, never read)
 //!   images/        originals, copied on import (content-hash dedup)
 //!   cache/         generated previews (regenerated on demand)
 //! ```

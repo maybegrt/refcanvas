@@ -158,7 +158,7 @@ fn is_within(path: &Path, parent: &Path) -> bool {
     path.starts_with(&(parent.clone() + "\\")) || path.starts_with(&(parent + "/"))
 }
 
-/// Copy `journal/`, `checkpoints/`, `images/`, and `project.db` into
+/// Copy `journal/`, `checkpoints/`, `images/`, `context.json` and `project.db` into
 /// `<parent>/<name>`. `cache/` is skipped; previews rebuild on open.
 fn copy_project(source: &Path, parent: &Path, name: &str) -> Result<PathBuf, ShareCopyError> {
     let name = name.trim();
@@ -213,6 +213,11 @@ fn copy_payload(source: &Path, dest: &Path) -> Result<(), String> {
         if from.is_dir() {
             copy_tree(&from, &dest.join(dir)).map_err(|err| err.to_string())?;
         }
+    }
+    let context = source.join(super::context_file::FILE_NAME);
+    if context.is_file() {
+        std::fs::copy(&context, dest.join(super::context_file::FILE_NAME))
+            .map_err(|err| err.to_string())?;
     }
     let db = source.join("project.db");
     if db.is_file() {

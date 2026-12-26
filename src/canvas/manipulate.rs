@@ -655,6 +655,23 @@ pub fn duplicate_selection(
             key_map.insert(card.key, uuid::Uuid::now_v7());
         }
     }
+    // Like cards: a copied note stays attached to the images copied with it,
+    // and an image copied on its own starts without notes.
+    let noted: Vec<uuid::Uuid> = selection
+        .nodes
+        .iter()
+        .filter_map(|e| q.get(*e).ok())
+        .flat_map(|(_, _, _, node)| node.about().iter().copied())
+        .collect();
+    let mut image_keys = std::collections::HashMap::new();
+    for e in &selection.nodes {
+        if let Ok((_, _, _, node)) = q.get(*e)
+            && let Some(key) = node.image_key()
+            && noted.contains(&key)
+        {
+            image_keys.insert(key, uuid::Uuid::now_v7());
+        }
+    }
     let mut out = Vec::new();
     for e in &selection.nodes {
         let Ok((_, tf, _, node)) = q.get(*e) else {
@@ -666,7 +683,10 @@ pub fn duplicate_selection(
         let link = node.link.clone();
         let record = match &node.kind {
             NodeKind::Image(img) => {
-                let data = img.data.clone();
+                let mut data = img.data.clone();
+                data.key = node
+                    .image_key()
+                    .and_then(|key| image_keys.get(&key).copied());
                 let entity = spawn_image_node_with_z(
                     commands,
                     data.clone(),
@@ -697,6 +717,13 @@ pub fn duplicate_selection(
                 let body = text.body.clone();
                 let color = text.color;
                 let card = text.card.as_ref().map(|card| remap_card(card, &key_map));
+                let mut note = text.note.clone();
+                note.about = note
+                    .about
+                    .iter()
+                    .filter_map(|key| image_keys.get(key).copied())
+                    .collect();
+                note.about.sort();
                 let entity = super::text::spawn_text(
                     commands,
                     tab_id,
@@ -709,12 +736,18 @@ pub fn duplicate_selection(
                     link.clone(),
                     true,
                     card.clone(),
+                    note.clone(),
                 );
                 super::undo::NodeRecord {
                     entity,
                     tab_id,
                     link,
-                    data: super::undo::NodeData::Text { body, color, card },
+                    data: super::undo::NodeData::Text {
+                        body,
+                        color,
+                        card,
+                        note,
+                    },
                     snap: NodeSnapshot {
                         pose,
                         z,

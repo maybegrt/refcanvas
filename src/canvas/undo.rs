@@ -13,8 +13,8 @@ use bevy_egui::EguiContexts;
 
 use super::manipulate::{ZCounter, current_pose, set_pose};
 use super::node::{
-    CanvasNode, Card, ImageData, ImageNode, ImageStroke, NodeKind, NodeSnapshot, StrokeNode,
-    TabOwner,
+    CanvasNode, Card, ImageData, ImageNode, ImageStroke, NodeKind, NodeSnapshot, NoteInfo,
+    StrokeNode, TabOwner,
 };
 use super::selection::NodeQ;
 use crate::project::tabs::Tabs;
@@ -27,6 +27,7 @@ pub enum NodeData {
         body: String,
         color: u8,
         card: Option<Card>,
+        note: NoteInfo,
     },
     Stroke(StrokeNode),
 }
@@ -87,6 +88,10 @@ pub enum UndoEntry {
     /// cards after a delete respawned them under new entities.
     CardEdges {
         items: Vec<CardEdgeChange>,
+    },
+    /// Which images a text is about: (text, keys before, keys after).
+    About {
+        items: Vec<(Entity, Vec<uuid::Uuid>, Vec<uuid::Uuid>)>,
     },
 }
 
@@ -219,7 +224,12 @@ fn respawn(
             record.snap.z,
             record.link.clone(),
         ),
-        NodeData::Text { body, color, card } => super::text::spawn_text(
+        NodeData::Text {
+            body,
+            color,
+            card,
+            note,
+        } => super::text::spawn_text(
             commands,
             record.tab_id,
             visible,
@@ -231,6 +241,7 @@ fn respawn(
             record.link.clone(),
             true,
             card.clone(),
+            note.clone(),
         ),
         NodeData::Stroke(stroke) => super::ink::spawn_stroke_node(
             commands,
@@ -254,7 +265,11 @@ pub fn records_of(entities: &[Entity], active_tab: u64, q: &NodeQ) -> Vec<NodeRe
         .filter_map(|e| {
             let (_, tf, sprite, node) = q.get(*e).ok()?;
             let data = match &node.kind {
-                NodeKind::Image(img) => NodeData::Image(img.data.clone()),
+                NodeKind::Image(img) => NodeData::Image(ImageData {
+                    // A respawn gets a new node id; keep context notes attached.
+                    key: node.image_key(),
+                    ..img.data.clone()
+                }),
                 NodeKind::Frame(frame) => NodeData::Frame {
                     label: frame.label.clone(),
                 },
@@ -262,6 +277,7 @@ pub fn records_of(entities: &[Entity], active_tab: u64, q: &NodeQ) -> Vec<NodeRe
                     body: text.body.clone(),
                     color: text.color,
                     card: text.card.clone(),
+                    note: text.note.clone(),
                 },
                 NodeKind::Stroke(stroke) => NodeData::Stroke(stroke.clone()),
             };
@@ -353,8 +369,12 @@ fn apply(
         }
         UndoEntry::Added { mut items } => {
             if undoing {
-                for record in &items {
-                    if q.get(record.entity).is_ok() {
+                for record in &mut items {
+                    if let Ok((_, _, _, node)) = q.get(record.entity) {
+                        // Notes written since the add refer to this key.
+                        if let NodeData::Image(data) = &mut record.data {
+                            data.key = node.image_key();
+                        }
                         commands.entity(record.entity).despawn();
                     }
                 }
@@ -447,10 +467,16 @@ fn apply(
                 text.body = body;
                 text.color = color;
                 text.revision = text.revision.wrapping_add(1);
-                text.fitted_revision = text.revision;
-                text.fit_wait = 0;
-                node.size = size;
-                sprite.custom_size = Some(size);
+                if text.note.wrap && before != after {
+                    // Measure again, so `note::settle` also reverses the shift
+                    // that kept the note clear of its images.
+                    text.fit_wait = 2;
+                } else {
+                    text.fitted_revision = text.revision;
+                    text.fit_wait = 0;
+                    node.size = size;
+                    sprite.custom_size = Some(size);
+                }
             }
             UndoEntry::TextBody {
                 entity,
@@ -498,6 +524,16 @@ fn apply(
                 }
             }
             UndoEntry::CardEdges { items }
+        }
+        UndoEntry::About { items } => {
+            for (entity, before, after) in &items {
+                if let Ok((_, _, _, mut node)) = q.get_mut(*entity)
+                    && let Some(text) = node.kind.text_mut()
+                {
+                    text.note.about = if undoing { before } else { after }.clone();
+                }
+            }
+            UndoEntry::About { items }
         }
     }
 }

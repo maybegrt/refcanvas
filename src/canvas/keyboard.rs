@@ -30,6 +30,7 @@ pub struct ShortcutCtx<'w> {
     pub tool: ResMut<'w, super::draw::DrawTool>,
     pub text_edit: ResMut<'w, super::text::TextEdit>,
     pub graph: ResMut<'w, super::graph::GraphUi>,
+    pub notes: ResMut<'w, super::note::NoteRequest>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -168,6 +169,10 @@ pub fn shortcuts(
     }
     if !ctrl && keys.just_pressed(KeyCode::KeyV) {
         ctx.tool.tool = super::draw::Tool::Select;
+    }
+    // ---- C: say what the selected images are here for ----
+    if !ctrl && keys.just_pressed(KeyCode::KeyC) {
+        ctx.notes.0 = Some(super::note::NoteAction::Add);
     }
     if !ctrl && keys.just_pressed(KeyCode::KeyN) {
         let at = window

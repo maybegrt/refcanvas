@@ -77,6 +77,21 @@ impl Card {
     }
 }
 
+/// Context-note data on a text node. A label with a non-empty `about` list is a
+/// context note: it says why those images are on the board. The link lives on
+/// the note only, so annotating never rewrites the images' own rows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NoteInfo {
+    /// [`CanvasNode::image_key`] of every image this text is about, sorted.
+    pub about: Vec<Uuid>,
+    /// Lay the text out as a wrapped, left-aligned paragraph instead of a
+    /// single-height label. Fixed when the text is created.
+    pub wrap: bool,
+    /// World units per layout pixel of a wrapped text. Follows the box while it
+    /// is scaled, and sizes the box again after an edit. Not persisted.
+    pub scale: f32,
+}
+
 /// Marks a text node that is a skill-tree card. Graph systems query this so
 /// image-only boards skip the card path.
 #[derive(Component)]
@@ -94,6 +109,7 @@ pub struct TextNode {
     pub fitted_revision: u64,
     pub fit_wait: u8,
     pub card: Option<Card>,
+    pub note: NoteInfo,
 }
 
 #[derive(Component)]
@@ -161,6 +177,9 @@ pub struct ImageData {
     pub strokes: Vec<ImageStroke>,
     /// Per-image "hide strokes" toggle. Hidden strokes stay stored.
     pub strokes_hidden: bool,
+    /// Identity context notes refer to, when it is not simply the node id (see
+    /// [`CanvasNode::image_key`]).
+    pub key: Option<Uuid>,
 }
 
 impl ImageData {
@@ -273,6 +292,13 @@ impl NodeKind {
         }
     }
 
+    pub fn text(&self) -> Option<&TextNode> {
+        match self {
+            NodeKind::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+
     pub fn text_mut(&mut self) -> Option<&mut TextNode> {
         match self {
             NodeKind::Text(text) => Some(text),
@@ -323,6 +349,19 @@ impl CanvasNode {
 
     pub fn image_mut(&mut self) -> Option<&mut ImageNode> {
         self.kind.image_mut()
+    }
+
+    /// The identity context notes use for this image. Normally the node id,
+    /// which every machine sharing the project agrees on. An explicit key takes
+    /// over when the node id can't serve: the image was annotated before its
+    /// first save, or was respawned by undo under a new node id.
+    pub fn image_key(&self) -> Option<Uuid> {
+        self.image().and_then(|img| img.data.key.or(self.node_id))
+    }
+
+    /// Keys of the images this node is a context note for (empty otherwise).
+    pub fn about(&self) -> &[Uuid] {
+        self.kind.text().map_or(&[], |text| &text.note.about)
     }
 }
 

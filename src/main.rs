@@ -431,6 +431,7 @@ fn idle_throttle(
         || previews.is_active()
         || textures.has_pending()
         || nodes.iter().any(node_texture_pending)
+        || nodes.iter().any(text_layout_pending)
         || !tab_requests.queue.is_empty()
         || project::sync::has_pending(&tabs)
         || clipboard.is_active()
@@ -456,6 +457,13 @@ fn node_texture_pending(node: &CanvasNode) -> bool {
     node.image().is_some_and(|img| {
         img.data.preview_pending || img.full_incoming.is_some() || img.pending_cpu_free.is_some()
     })
+}
+
+/// True until a new or edited text has been measured and its box sized.
+fn text_layout_pending(node: &CanvasNode) -> bool {
+    node.kind
+        .text()
+        .is_some_and(|text| text.fitted_revision != text.revision && !text.body.trim().is_empty())
 }
 
 /// How long after the last resize event the window still counts as "being

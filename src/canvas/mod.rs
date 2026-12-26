@@ -16,6 +16,7 @@ pub mod link;
 pub mod lod;
 pub mod manipulate;
 pub mod node;
+pub mod note;
 pub mod palette;
 pub mod selection;
 pub mod snap;
@@ -148,6 +149,7 @@ impl Plugin for CanvasPlugin {
             text::TextPlugin,
             draw::DrawPlugin,
             graph::GraphPlugin,
+            note::NotePlugin,
         ))
         .init_resource::<camera::View>()
         .init_resource::<selection::Selection>()

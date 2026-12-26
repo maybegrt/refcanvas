@@ -150,6 +150,16 @@ pub fn drag_snapshots(q: &NodeQ, selection: &Selection) -> Vec<(Entity, NodeSnap
     snapshots
 }
 
+/// Snapshot set for a move: [`drag_snapshots`] plus the context notes whose
+/// images are all moving, so a note stays beside the group it describes.
+fn move_snapshots(q: &NodeQ, selection: &Selection) -> Vec<(Entity, NodeSnapshot)> {
+    let mut snapshots = drag_snapshots(q, selection);
+    let moving: Vec<Entity> = snapshots.iter().map(|(e, _)| *e).collect();
+    let notes = super::note::followers(q, &moving);
+    snapshots.extend(gather_snapshots(q, &notes));
+    snapshots
+}
+
 pub fn gather_snapshots(q: &NodeQ, entities: &[Entity]) -> Vec<(Entity, NodeSnapshot)> {
     entities
         .iter()
@@ -446,7 +456,7 @@ pub fn pointer_events(
         *interaction = Interaction::PendingMove {
             press_screen: cursor,
             start_world: cursor_world,
-            snapshots: drag_snapshots(&q, &selection),
+            snapshots: move_snapshots(&q, &selection),
             toggle_off: None,
         };
         return;
@@ -529,7 +539,7 @@ pub fn pointer_events(
             manipulate::raise(entity, &mut q, &mut zc);
         }
 
-        let snapshots = drag_snapshots(&q, &selection);
+        let snapshots = move_snapshots(&q, &selection);
         *interaction = Interaction::PendingMove {
             press_screen: cursor,
             start_world: cursor_world,
@@ -624,9 +634,15 @@ pub fn apply_interaction(
                 // Snap to other nodes unless Ctrl is held.
                 let snap_enabled = !crate::canvas::ctrl_down(&keys, &chord_mem, chord_frame.0);
                 let snapped = if snap_enabled {
+                    // Notes that only tag along must not blur the edges of
+                    // the images being aligned.
                     let dragged = snapshots
                         .iter()
-                        .filter_map(|(_, s)| Some(super::hit::aabb_of(&s.pose)))
+                        .filter(|(e, _)| {
+                            selection.contains(*e)
+                                || q.get(*e).is_ok_and(|(_, _, _, n)| n.about().is_empty())
+                        })
+                        .map(|(_, s)| super::hit::aabb_of(&s.pose))
                         .reduce(|a, b| a.union(b));
                     match dragged {
                         Some(rect) => {

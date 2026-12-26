@@ -65,6 +65,7 @@ pub struct OpenTab {
     pub loaded: bool,
     undo: UndoStack,
     imports: ImportQueue,
+    pub(crate) context: super::context_file::ContextExport,
     /// Camera center + log scale.
     pub view: (DVec2, f64),
 }
@@ -502,7 +503,9 @@ pub fn process_requests(
             }
         }
         loader.forget(id);
-        let tab = tabs.stored.remove(index);
+        let device = tabs.clock.device_id().to_string();
+        let mut tab = tabs.stored.remove(index);
+        super::context_file::flush(&mut tab, &device, false);
         if tab.state_dirty || tab.checkpoint_dirty {
             local::save_state(&tab.store.root, &tab.merge, &tab.files);
         }
@@ -525,8 +528,9 @@ pub fn on_exit(
     save_active(&mut tabs, &view, &mut q);
     save_session(&tabs);
     let device = tabs.clock.device_id().to_string();
-    for tab in &tabs.stored {
+    for tab in &mut tabs.stored {
         persist::save_on_exit(tab, &device);
+        super::context_file::flush(tab, &device, true);
     }
 }
 
@@ -594,6 +598,7 @@ pub fn open_tab_at(root: &Path, id: u64, clock: &mut Clock) -> anyhow::Result<Op
         loaded: false,
         undo: UndoStack::default(),
         imports: ImportQueue::default(),
+        context: Default::default(),
         view,
     };
     local::save_state(&tab.store.root, &tab.merge, &tab.files);

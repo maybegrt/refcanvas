@@ -10,7 +10,7 @@ use bevy::text::{Font, FontSource, Justify, TextBounds, TextLayout, TextLayoutIn
 use super::camera::View;
 use super::hit;
 use super::manipulate::{self, ZCounter};
-use super::node::{CanvasNode, Card, GraphCard, NodeKind, Pose, TabOwner, TextNode};
+use super::node::{CanvasNode, Card, GraphCard, NodeKind, NoteInfo, Pose, TabOwner, TextNode};
 use super::palette;
 use super::undo::{UndoEntry, UndoStack};
 use crate::project::oplog::NodeId;
@@ -35,11 +35,13 @@ pub struct TextEdit {
     pub last_press: Option<(std::time::Instant, Entity)>,
 }
 
-const REF_FONT_PX: f32 = 64.0;
+pub const REF_FONT_PX: f32 = 64.0;
 /// World height of a label the first time it is measured.
 const DEFAULT_HEIGHT: f32 = 36.0;
 /// Card wrap width in the label font's layout pixels.
 pub const CARD_WRAP_PX: f32 = 720.0;
+/// Paragraph wrap width in layout pixels, roughly 40 characters.
+pub const NOTE_WRAP_PX: f32 = 1280.0;
 /// Default card width in world units. Height grows with the wrapped text.
 pub const CARD_WIDTH: f32 = 260.0;
 /// Hub cards start wider so a branch reads as more important, like a Notable.
@@ -81,13 +83,31 @@ pub fn card_fill(color: u8) -> Color {
     )
 }
 
+/// A wrapped text whose box was just measured, for [`super::note::settle`].
+pub struct Refit {
+    pub entity: Entity,
+    pub old: Vec2,
+    pub new: Vec2,
+    /// The first measurement after the text was created.
+    pub first: bool,
+}
+
+#[derive(Resource, Default)]
+pub struct Refits(pub Vec<Refit>);
+
 pub struct TextPlugin;
 
 impl Plugin for TextPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TextEdit>()
             .add_systems(Startup, load_font)
-            .add_systems(Update, sync_labels.in_set(super::CanvasLateSet))
+            .init_resource::<Refits>()
+            .add_systems(
+                Update,
+                (sync_labels, super::note::settle)
+                    .chain()
+                    .in_set(super::CanvasLateSet),
+            )
             .add_systems(bevy_egui::EguiPrimaryContextPass, edit_ui);
     }
 }
@@ -109,9 +129,11 @@ pub fn spawn_text(
     link: Option<String>,
     fitted: bool,
     card: Option<Card>,
+    note: NoteInfo,
 ) -> Entity {
     let revision = 1;
     let is_card = card.is_some();
+    let wrap = note.wrap && !is_card;
     let node = commands
         .spawn((
             CanvasNode {
@@ -123,6 +145,7 @@ pub fn spawn_text(
                     fitted_revision: if fitted { revision } else { 0 },
                     fit_wait: if fitted { 0 } else { 2 },
                     card,
+                    note,
                 }),
                 size: pose.size,
                 rotation: pose.rot,
@@ -174,6 +197,11 @@ pub fn spawn_text(
             TextBounds::new_horizontal(CARD_WRAP_PX),
             TextLayout::justify(Justify::Center),
         ));
+    } else if wrap {
+        commands.entity(body_entity).insert((
+            TextBounds::new_horizontal(NOTE_WRAP_PX),
+            TextLayout::justify(Justify::Left),
+        ));
     }
     if !visible {
         commands.entity(node).insert(super::node::InactiveTab);
@@ -210,6 +238,7 @@ pub fn create_text(
         None,
         false,
         None,
+        NoteInfo::default(),
     );
     undo.push(UndoEntry::Added {
         items: vec![super::undo::NodeRecord {
@@ -220,6 +249,7 @@ pub fn create_text(
                 body: body.clone(),
                 color,
                 card: None,
+                note: NoteInfo::default(),
             },
             snap: super::node::NodeSnapshot {
                 pose,
@@ -269,6 +299,7 @@ pub fn create_card(
         None,
         false,
         Some(card.clone()),
+        NoteInfo::default(),
     );
     undo.push(UndoEntry::Added {
         items: vec![super::undo::NodeRecord {
@@ -279,6 +310,7 @@ pub fn create_card(
                 body: body.clone(),
                 color,
                 card: Some(card),
+                note: NoteInfo::default(),
             },
             snap: super::node::NodeSnapshot {
                 pose,
@@ -322,6 +354,7 @@ pub fn spawn_card_record(
         None,
         false,
         Some(card.clone()),
+        NoteInfo::default(),
     );
     super::undo::NodeRecord {
         entity,
@@ -331,6 +364,7 @@ pub fn spawn_card_record(
             body,
             color,
             card: Some(card),
+            note: NoteInfo::default(),
         },
         snap: super::node::NodeSnapshot {
             pose,
@@ -346,6 +380,7 @@ pub fn spawn_card_record(
 fn sync_labels(
     font: Option<Res<LabelFont>>,
     mut undo: ResMut<UndoStack>,
+    mut refits: ResMut<Refits>,
     mut nodes: Query<(&mut CanvasNode, &mut Sprite), Without<TextBody>>,
     mut labels: Query<
         (
@@ -370,12 +405,17 @@ fn sync_labels(
         let width_now = node.size.x;
         let logical = layout.size / layout.scale_factor.max(1e-4);
         let mut fitted_size = None;
+        let mut first_fit = false;
+        // Glyph scale of a wrapped text whose box is not measured yet.
+        let mut unfitted_scale = None;
         let is_card;
+        let wrap;
         {
             let Some(label) = node.kind.text_mut() else {
                 continue;
             };
             is_card = label.card.is_some();
+            wrap = label.note.wrap && !is_card;
             let handle = FontSource::Handle(font.0.clone());
             if text_font.font != handle {
                 text_font.font = handle;
@@ -407,7 +447,10 @@ fn sync_labels(
                 && label.fitted_revision != label.revision
                 && label.fit_wait == 0
             {
-                if is_card {
+                first_fit = label.fitted_revision == 0;
+                if wrap {
+                    fitted_size = Some((logical * label.note.scale).max(Vec2::splat(1.0)));
+                } else if is_card {
                     let width = if label.fitted_revision == 0 {
                         width_now.max(CARD_WIDTH)
                     } else {
@@ -429,13 +472,33 @@ fn sync_labels(
                 }
                 label.fitted_revision = label.revision;
             }
+            if wrap && logical.y >= 1.0 {
+                if label.fitted_revision != label.revision {
+                    unfitted_scale = Some(label.note.scale);
+                } else if fitted_size.is_none() && label.fit_wait == 0 {
+                    // The layout matches the box: follow a manual resize.
+                    label.note.scale = height_now / logical.y;
+                }
+            }
         }
         if let Some(size) = fitted_size {
+            if wrap {
+                refits.0.push(Refit {
+                    entity: body.0,
+                    old: node.size,
+                    new: size,
+                    first: first_fit,
+                });
+            }
             node.size = size;
             sprite.custom_size = Some(size);
             note_text_size(&mut undo, body.0, size);
         }
         if logical.x < 1.0 || logical.y < 1.0 {
+            continue;
+        }
+        if let Some(scale) = unfitted_scale {
+            set_label_transform(&mut tf, scale, wrap_offset(logical.x));
             continue;
         }
         if is_card {
@@ -461,10 +524,25 @@ fn sync_labels(
             sprite.custom_size = Some(node.size);
         }
         let scale = node.size.y / logical.y.max(1.0);
-        let want_scale = Vec3::new(scale, scale, 1.0);
-        if tf.scale != want_scale {
-            tf.scale = want_scale;
-        }
+        let offset = if wrap { wrap_offset(logical.x) } else { 0.0 };
+        set_label_transform(&mut tf, scale, offset);
+    }
+}
+
+/// Bevy anchors a bounded text by its bounds, not by its glyphs. Layout pixels
+/// to shift a left-aligned paragraph so that its glyphs are centered.
+fn wrap_offset(width: f32) -> f32 {
+    (NOTE_WRAP_PX - width) * 0.5
+}
+
+fn set_label_transform(tf: &mut Mut<Transform>, scale: f32, offset: f32) {
+    let want_scale = Vec3::new(scale, scale, 1.0);
+    if tf.scale != want_scale {
+        tf.scale = want_scale;
+    }
+    let x = offset * scale;
+    if tf.translation.x != x {
+        tf.translation.x = x;
     }
 }
 
@@ -533,7 +611,11 @@ fn edit_ui(
                     bevy_egui::egui::TextEdit::multiline(&mut edit.text)
                         .desired_width(width)
                         .desired_rows(3)
-                        .hint_text("Label"),
+                        .hint_text(if node.about().is_empty() {
+                            "Label"
+                        } else {
+                            super::note::HINT
+                        }),
                 );
                 if edit.focus_me {
                     resp.request_focus();
@@ -574,7 +656,8 @@ fn edit_ui(
     if cancel {
         edit.target = None;
     } else if commit {
-        let limit = if node.kind.card().is_some() {
+        let wrapped = node.kind.text().is_some_and(|text| text.note.wrap);
+        let limit = if wrapped || node.kind.card().is_some() {
             CARD_TEXT_LIMIT
         } else {
             LABEL_TEXT_LIMIT

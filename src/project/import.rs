@@ -417,6 +417,7 @@ pub fn collect_imports(
                     source_url: imported.source_url.clone(),
                     strokes: Vec::new(),
                     strokes_hidden: false,
+                    key: None,
                 };
                 let data_for_record = data.clone();
                 let entity = spawn_image_node_with_z(

@@ -409,6 +409,7 @@ fn patch_entity(
             img.data.px_scale = px_scale;
             img.data.source_url = saved.source_url.clone();
             img.data.strokes_hidden = saved.strokes_hidden;
+            img.data.key = saved.image_key;
             img.data.strokes = saved
                 .strokes
                 .iter()
@@ -432,6 +433,9 @@ fn patch_entity(
             // The saved box is the fitted size; don't measure it again.
             text.fitted_revision = text.revision;
             text.card = persist::card_from_saved(saved);
+            let scale = text.note.scale;
+            text.note = persist::note_from_saved(saved);
+            text.note.scale = scale;
         }
         NodeKind::Stroke(stroke) => {
             if let Some(stored) = saved.strokes.first() {

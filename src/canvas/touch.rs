@@ -110,6 +110,8 @@ enum Mode {
 /// Gesture state carried between frames.
 #[derive(Resource, Default)]
 pub struct TouchState {
+    /// A mouse tap's release still to be delivered, see [`mouse_edges`].
+    owed_release: bool,
     mode: Mode,
     primary: Option<u64>,
     secondary: Option<u64>,
@@ -144,6 +146,7 @@ impl TouchState {
 pub struct TapCtx<'w> {
     pub zc: ResMut<'w, ZCounter>,
     pub rename: ResMut<'w, FrameRename>,
+    pub redraw: MessageWriter<'w, RequestRedraw>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -482,11 +485,45 @@ pub fn touch_input(
 
     if !touch_active {
         pointer.screen = window.cursor_position();
-        pointer.pressed = mouse.pressed(MouseButton::Left);
-        pointer.just_pressed = mouse.just_pressed(MouseButton::Left);
-        pointer.just_released = mouse.just_released(MouseButton::Left);
+        let quick;
+        (
+            pointer.pressed,
+            pointer.just_pressed,
+            pointer.just_released,
+            quick,
+        ) = mouse_edges(
+            mouse.pressed(MouseButton::Left),
+            mouse.just_pressed(MouseButton::Left),
+            mouse.just_released(MouseButton::Left),
+            state.owed_release,
+        );
+        state.owed_release = quick;
+        if quick {
+            tap.redraw.write(RequestRedraw);
+        }
         pointer.double_tap = false;
     }
+}
+
+/// Left button as `(pressed, just_pressed, just_released, release owed)`.
+///
+/// A trackpad tap can press and release within one frame, most of all when the
+/// idle loop just woke up. Releases are handled before presses, so that tap
+/// would start a marquee or drag that nothing ends: its release is held back
+/// to the next frame instead.
+fn mouse_edges(
+    pressed: bool,
+    just_pressed: bool,
+    just_released: bool,
+    owed: bool,
+) -> (bool, bool, bool, bool) {
+    let quick = just_pressed && just_released && !pressed;
+    (
+        pressed || quick,
+        just_pressed,
+        owed || (just_released && !quick),
+        quick,
+    )
 }
 
 fn smooth_vec(current: Vec2, target: Vec2, dt: f32) -> Vec2 {
@@ -561,5 +598,42 @@ pub fn apply_inertia(
         inertia.stop();
     } else {
         redraw.write(RequestRedraw);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mouse_edges;
+
+    #[test]
+    fn a_tap_within_one_frame_still_releases() {
+        // Press and release in the same frame: pressed now, released next.
+        assert_eq!(
+            mouse_edges(false, true, true, false),
+            (true, true, false, true)
+        );
+        assert_eq!(
+            mouse_edges(false, false, false, true),
+            (false, false, true, false)
+        );
+        // An ordinary click is passed through.
+        assert_eq!(
+            mouse_edges(true, true, false, false),
+            (true, true, false, false)
+        );
+        assert_eq!(
+            mouse_edges(false, false, true, false),
+            (false, false, true, false)
+        );
+        // Released and pressed again within a frame: end the old, start the new.
+        assert_eq!(
+            mouse_edges(true, true, true, false),
+            (true, true, true, false)
+        );
+        // Two quick taps in a row: the first ends before the second starts.
+        assert_eq!(
+            mouse_edges(false, true, true, true),
+            (true, true, true, true)
+        );
     }
 }

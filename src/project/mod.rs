@@ -1,5 +1,6 @@
 //! Project data: on-disk store, operation journals, tabs, import pipeline.
 
+pub mod context_file;
 pub mod db;
 pub mod import;
 pub mod local;
@@ -57,6 +58,7 @@ impl Plugin for ProjectPlugin {
                     import::collect_imports,
                     persist::pump_preview_loads,
                     persist::autosave,
+                    context_file::export_context,
                     sync::retry_unavailable,
                 )
                     .chain()

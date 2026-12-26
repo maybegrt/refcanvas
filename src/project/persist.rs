@@ -240,6 +240,7 @@ pub fn spawn_saved_node(
             saved.link.clone(),
             true,
             card_from_saved(saved),
+            note_from_saved(saved),
         ));
     }
     if saved.kind == "stroke" {
@@ -328,6 +329,7 @@ pub fn spawn_saved_node(
             })
             .collect(),
         strokes_hidden: saved.strokes_hidden,
+        key: saved.image_key,
     };
 
     let entity = commands
@@ -495,6 +497,17 @@ pub(crate) fn card_from_saved(saved: &SavedNode) -> Option<crate::canvas::node::
     Some(crate::canvas::node::Card { key, edges })
 }
 
+pub(crate) fn note_from_saved(saved: &SavedNode) -> crate::canvas::node::NoteInfo {
+    let mut about = saved.about.clone();
+    about.sort();
+    about.dedup();
+    crate::canvas::node::NoteInfo {
+        about,
+        wrap: saved.wrap,
+        scale: 0.0,
+    }
+}
+
 pub(crate) fn card_to_saved(card: &crate::canvas::node::Card) -> crate::project::oplog::SavedCard {
     let mut edges: Vec<String> = card.edges.iter().map(|edge| edge.to_string()).collect();
     edges.sort();
@@ -522,6 +535,8 @@ pub(crate) fn normalize_saved(mut saved: SavedNode) -> SavedNode {
         saved.color = Some(crate::canvas::palette::clamp_index(
             saved.color.unwrap_or(15),
         ));
+        saved.about.sort();
+        saved.about.dedup();
         if let Some(card) = saved.card.as_mut() {
             card.edges.sort();
             card.edges.dedup();
@@ -597,6 +612,7 @@ pub(crate) fn saved_from(tf: &Transform, node: &CanvasNode, sprite: &Sprite) -> 
             saved.px_scale = Some(img.data.px_scale);
             saved.source_url = img.data.source_url.clone();
             saved.strokes_hidden = img.data.strokes_hidden;
+            saved.image_key = img.data.key;
             saved.strokes = img
                 .data
                 .strokes
@@ -617,6 +633,8 @@ pub(crate) fn saved_from(tf: &Transform, node: &CanvasNode, sprite: &Sprite) -> 
             saved.label = Some(text.body.clone());
             saved.color = Some(text.color);
             saved.card = text.card.as_ref().map(card_to_saved);
+            saved.about = text.note.about.clone();
+            saved.wrap = text.note.wrap;
         }
         NodeKind::Stroke(stroke) => {
             saved.kind = "stroke".to_string();
@@ -633,8 +651,11 @@ pub(crate) fn saved_from(tf: &Transform, node: &CanvasNode, sprite: &Sprite) -> 
 }
 
 /// Periodic autosave of the active tab plus a throttled local camera write.
+///
+/// Real time, not the default clock: that one counts at most 0.25 s per frame,
+/// so at the idle heartbeat an edit would wait several times the interval.
 pub fn autosave(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut tabs: ResMut<Tabs>,
     view: Res<View>,
     mut q: Query<(Entity, &Transform, &mut CanvasNode, &Sprite, &TabOwner)>,
