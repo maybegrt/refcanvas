@@ -36,7 +36,8 @@ jobs:
         run: cargo test --release --locked
 
   macos-arm64:
-    runs-on: macos-26
+    # Not macos-26 like the release job: those runners were out of capacity.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
